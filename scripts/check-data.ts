@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { buildEntries, searchEntries } from "../src/search-match";
 import { contains, decodeShape } from "../src/area-shape";
-import type { Area, Line, Station } from "../src/types";
+import type { Area, Indoor, Line, Station } from "../src/types";
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const lines: Line[] = json("public/data/lines.json");
@@ -77,17 +77,28 @@ expect(!tileNames.some((t) => t.includes("所属未定地")), "地名: 所属未
 // 県・市・区の形: 一覧と合っているか、押した場所から正しい所が選ばれるか
 const areas: Area[] = json("public/data/areas.json");
 expect(readdirSync("public/areas").length === areas.length && new Set(areas.map((a) => a.id)).size === areas.length, "県・市・区の一覧と形のファイルの数が合わない");
+const areaNames = new Map(areas.map((a) => [a.id, a.name]));
+const nameOfArea = (id: string) => areaNames.get(id) ?? `(不明 ${id})`;
+for (const s of stations) expect(s.areas.length > 1 && s.areas.every((id) => areaNames.has(id)), `${s.name}: 県・市・区がおかしい(${s.areas})`);
+for (const [name, place] of [["川崎", "神奈川県 川崎市 川崎区"], ["東京", "東京都 千代田区"], ["当別", "北海道 当別町"], ["梅田", "大阪府 大阪市 北区"]]) expect(stations.some((s) => s.name === name && s.areas.map(nameOfArea).join(" ") === place), `${name}: 場所が ${place} になっていない`);
 for (const [kind, count] of [["pref", 47], ["city", 1700], ["ward", 170]] as const) expect(areas.filter((a) => a.kind === kind).length >= count, `${kind}: 範囲が少なすぎる`);
 for (const [kind, name, within, station, pref] of [["pref", "東京都", "", "東京", "東京都"], ["city", "千代田区", "東京都", "東京", "東京都"], ["city", "横浜市", "神奈川県", "鶴見", "神奈川県"], ["ward", "鶴見区", "神奈川県 横浜市", "鶴見", "神奈川県"], ["city", "那覇市", "沖縄県", "県庁前", "沖縄県"]]) {
-  const area = areas.find((a) => a.kind === kind && a.name === name && a.within === within);
-  const at = stations.find((s) => s.name === station && s.pref === pref)?.at;
+  const area = areas.find((a) => a.kind === kind && a.name === name && a.parents.map(nameOfArea).join(" ") === within);
+  const at = stations.find((s) => s.name === station && nameOfArea(s.areas[0]) === pref)?.at;
   expect(area && at && contains(decodeShape(json(`public/areas/${area.id}.json`)), at), `${name}: ${station}駅が範囲に入っていない`);
 }
 for (const [i, t] of tileNames.entries()) for (const [id] of t.toString("latin1").matchAll(/(?:pref|city|ward)-\d+/g)) expect(existsSync(`public/areas/${id}.json`), `境界のタイル ${i}: ${id} の形がない`);
 
+// 構内図: 開ける駅と図が対になっているか、改札・ホームが消えていないか
+const plans = new Map(readdirSync("public/indoor").map((f) => [f.replace(".json", ""), json(`public/indoor/${f}`) as Indoor]));
+const withPlan = new Set(stations.flatMap((s) => s.indoor ?? []));
+expect(plans.size > 0 && plans.size === withPlan.size && [...withPlan].every((id) => plans.has(id)), "構内図のファイルと、構内図のある駅が合わない");
+const plan = (id: string, floor: string) => plans.get(id)?.floors.find((f) => f.label === floor)?.data.features.map((f) => f.properties!.text) ?? [];
+for (const [id, floor, name] of [["shinjuku", "B1F", "西改札"], ["shinjuku", "B1F", "東改札"], ["shinjuku", "2F", "南口改札"], ["shinjuku", "1F", "15・16番線"], ["kabe", "2F", "改札"], ["kabe", "1F", "3番線"]]) expect(plan(id, floor).includes(name), `構内図 ${id} ${floor}: ${name}がない`);
+
 // 丸ゴシックに入っていない字があると、そこだけ違う書体になる。「麴」(麴町駅)は元の書体になく、端末の書体で出す
 const fontChars = new Set<string>(json("src/generated/font-chars.json"));
-const missing = [...new Set([...lines, ...stations, ...areas].map((x) => x.name).join(""))].filter((c) => c !== "麴" && !fontChars.has(c));
+const missing = [...new Set([...[...lines, ...stations, ...areas].map((x) => x.name), ...[...plans.values()].flatMap((p) => p.floors.flatMap((f) => f.data.features.map((x) => x.properties!.text ?? "")))].join(""))].filter((c) => c !== "麴" && !fontChars.has(c));
 expect(!missing.length, `書体に入っていない字: ${missing.join("")}(npm run data:font で作り直す)`);
 
 // 検索: 代表的な入力で、期待する候補が先頭に来るか

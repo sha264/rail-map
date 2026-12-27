@@ -64,3 +64,13 @@ export const CLOSED: Record<string, string> = {
   "北海道旅客鉄道|留萌線": "2026年4月1日に廃止",
   "九州旅客鉄道|日田彦山線": "添田〜夜明はバス(BRT)に転換",
 };
+
+/**
+ * 構内図のある駅。OpenStreetMap に、階・通路・改札・ホームがそろっている駅だけを載せる。
+ * 足すときは、できた図を必ず目で見る(途切れた通路や抜けた改札が多い駅は、誤解のもとになるので載せない。東京・渋谷は2026年12月時点で不足)。
+ * stations: この図を開ける駅 / box: 切り出す範囲 [南, 西, 北, 東] / floors: 載せる階(0が地上1階) / start: 最初に見せる階
+ */
+export const INDOOR: { id: string; pref: string; stations: string[]; box: [number, number, number, number]; floors: number[]; start: number }[] = [
+  { id: "shinjuku", pref: "東京都", stations: ["新宿", "新線新宿", "新宿西口"], box: [35.6862, 139.697, 35.6942, 139.7034], floors: [2, 1, 0, -1, -2, -3, -4, -5], start: -1 },
+  { id: "kabe", pref: "東京都", stations: ["河辺"], box: [35.7838, 139.2826, 35.786, 139.286], floors: [1, 0], start: 1 },
+];

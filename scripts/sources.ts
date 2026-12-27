@@ -66,6 +66,23 @@ export async function landSources() {
   return { city: `${city}/${VERSIONS.city}.shp`, lake };
 }
 
+/** 駅の構内。OpenStreetMap から範囲を区切って取る */
+export async function indoorSource(id: string, box: [number, number, number, number]) {
+  const path = `${DIR}/osm/${id}.json`;
+  mkdirSync(`${DIR}/osm`, { recursive: true });
+  if (!existsSync(path)) {
+    const wanted = [
+      'nwr["indoor"]', 'nwr["railway"~"^(platform|subway_entrance|train_station_entrance)$"]', 'way["highway"~"^(steps|corridor|elevator)$"]', 'node["highway"="elevator"]',
+      'way["highway"~"^(footway|pedestrian|path)$"]["level"]', 'way["conveying"]', 'nwr["amenity"~"^(toilets|luggage_locker|cafe|restaurant|fast_food)$"]["level"]',
+      'nwr["barrier"="turnstile"]', 'nwr["shop"]["level"]', 'way["railway"~"^(rail|subway|light_rail)$"]["level"]', 'nwr["building:part"]["level"]',
+    ].map((q) => `${q}(${box.join()});`).join("");
+    const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "User-Agent": "rail-map-build/1.0" }, body: new URLSearchParams({ data: `[out:json][timeout:60];(${wanted});out body geom;` }) });
+    if (!res.ok) throw new Error(`${id}: ${res.status}`);
+    writeFileSync(path, await res.text());
+  }
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
 /** 丸ゴシック体(Zen Maru Gothic、OFL)。太さは画面で使う2つだけ */
 export async function fontSources() {
   const files: Record<string, string> = {};

@@ -6,13 +6,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "data": "tsx scripts/build-land.ts && tsx scripts/build-rail.ts && tsx scripts/build-font.ts",
-    "data:rail": "tsx scripts/build-rail.ts && tsx scripts/build-font.ts",
+    "data": "tsx scripts/build-land.ts && npm run data:rail",
+    "data:rail": "tsx scripts/build-rail.ts && npm run data:indoor",
     "check": "tsc --noEmit && tsx scripts/check-data.ts",
+    "check:taps": "tsx scripts/check-taps.ts",
     "build": "npm run check && vite build",
     "preview": "vite preview",
     "perf": "vite build && tsx scripts/perf.ts",
-    "data:font": "tsx scripts/build-font.ts"
+    "data:font": "tsx scripts/build-font.ts",
+    "data:indoor": "tsx scripts/build-indoor.ts && tsx scripts/build-font.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.23.1"

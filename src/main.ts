@@ -3,8 +3,9 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import { areaAt, shapeOf } from "./areas";
-import { areaCard, chooseCard, lineCard, stationCard } from "./card";
+import { areaCard, chooseCard, indoorCard, lineCard, stationCard } from "./card";
 import tileList from "./generated/tiles.json";
+import { indoorNameLayers, loadIndoor, setupIndoor } from "./indoor";
 import { setupSearch } from "./search";
 import { dataUrl, lineSelection, mapStyle, placeColor, placeHitLayers, railHitLayers, selectedHitLayers, stationHitLayers, stationNameLayers, tileUrl } from "./style";
 import { mapFonts } from "./theme";
@@ -34,7 +35,7 @@ const map = new RailMap({
   bounds: JAPAN,
   maxBounds: [[112, 16], [164, 52]],
   minZoom: 3.5,
-  maxZoom: 16,
+  maxZoom: 20,
   localIdeographFontFamily: mapFonts.map((f) => `"${f}"`).join(),
   dragRotate: false,
   pitchWithRotate: false,
@@ -73,8 +74,9 @@ const ready = new Promise<void>((done) => map.once("style.load", () => done()));
 const [[lineList, stations, areas]] = await Promise.all([loading, ready]);
 const lines = new Map(lineList.map((l) => [l.id, l]));
 const areaById = new Map(areas.map((a) => [a.id, a]));
-const data = { lines, stations };
+const data = { lines, stations, areas: areaById };
 
+const indoor = setupIndoor(map);
 let selectedLine: string | null = null;
 function highlight(id: string | null) {
   if (id === selectedLine) return;
@@ -110,42 +112,43 @@ const actions = {
   onClose: close,
   onLine: (line: Line) => openLine(line),
   onStation: (index: number) => openStation(index, { fly: true }),
+  onArea: (area: Area) => openArea(area, { move: true }),
+  onIndoor: (station: Station) => openIndoor(station).catch(console.error),
 };
-function close() {
+/** 選んでいたものを全部外す。keepLine: 選んだ路線だけは残す */
+function clear({ keepLine = false } = {}) {
   picks++;
-  highlight(null);
+  indoor.close();
+  if (!keepLine) highlight(null);
   mark(null);
   outline(null);
+}
+function close() {
+  clear();
   card.hidden = true;
   if (map.getPadding().bottom) map.easeTo({ padding: { bottom: 0 }, duration: 300 });
 }
-function fit([west, south, east, north]: Line["bounds"]) {
+function fit([west, south, east, north]: Line["bounds"], maxZoom = 14, right = 36) {
   map.setPadding({ bottom: 0 }); // 下の余白は、ここから先は fitBounds に任せる
-  map.fitBounds([[west, south], [east, north]], { padding: { top: 84, left: 36, right: 36, bottom: 36 + coveredHeight() }, maxZoom: 14, duration: 900 });
+  map.fitBounds([[west, south], [east, north]], { padding: { top: 84, left: 36, right, bottom: 36 + coveredHeight() }, maxZoom, duration: 900 });
 }
 function openLine(line: Line) {
-  picks++;
+  clear({ keepLine: true });
   highlight(line.id);
-  mark(null);
-  outline(null);
   lineCard(card, line, data, actions);
   fit(line.bounds);
 }
 /** 名前を押したときは全体が見える所へ動かす。地面を押したときは、見ている場所のまま目立たせる */
 function openArea(area: Area, { move }: { move: boolean }) {
-  picks++;
-  highlight(null);
-  mark(null);
+  clear();
   outline(area).catch(console.error);
-  areaCard(card, area, actions);
+  areaCard(card, area, data, actions);
   if (move) fit(area.main);
 }
 function openStation(index: number, { fly = false } = {}) {
   const station = stations[index];
-  picks++;
-  outline(null);
   // 選んだ路線の駅なら、その路線を目立たせたままにする
-  if (selectedLine && !station.lines.includes(selectedLine)) highlight(null);
+  clear({ keepLine: selectedLine !== null && station.lines.includes(selectedLine) });
   mark(station);
   stationCard(card, station, data, actions);
   const view = { center: station.at, padding: { bottom: coveredHeight() } };
@@ -153,11 +156,21 @@ function openStation(index: number, { fly = false } = {}) {
   else map.easeTo({ ...view, duration: 500 });
 }
 
-setupSearch(lineList, stations, (entry) => (entry.kind === "line" ? openLine(lineList[entry.index]) : openStation(entry.index, { fly: true })));
+async function openIndoor(station: Station) {
+  const pick = ++picks;
+  const plan = await loadIndoor(station.indoor!);
+  if (pick !== picks) return; // 読み込みを待つ間に、別のものが選ばれた
+  clear();
+  indoor.open(plan);
+  indoorCard(card, station, plan, actions);
+  fit(plan.view, 18, 84); // 右は階のボタンの分をあける;
+}
+
+setupSearch(lineList, stations, areaById, (entry) => (entry.kind === "line" ? openLine(lineList[entry.index]) : openStation(entry.index, { fly: true })));
 on("home", () => { close(); map.fitBounds(JAPAN, { duration: 900 }); });
 
 type Hit = { station: number } | { lines: Line[] } | { area: Area } | null;
-/** 指先にあるものを探す。文字を押したらその文字のもの、次に近くの駅、路線の順 */
+/** 指先にあるものを探す。文字の上では、路線や駅の点が横切っていても必ず文字が勝つ。文字がなければ近くの駅、路線の順 */
 function hitAt({ x, y }: { x: number; y: number }): Hit {
   const find = (r: number, layers: string[]) => map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]] as [PointLike, PointLike], { layers });
   const stationIn = (r: number, layers: string[]): Hit => {
@@ -181,9 +194,9 @@ function hitAt({ x, y }: { x: number; y: number }): Hit {
   return stationIn(2, stationNameLayers)
     // 路線を選んでいる間、路線の名前は消えている
     ?? (selectedLine ? null : linesIn(2, ["line-names"]))
+    ?? placeIn(4)
     ?? stationIn(6, stationHitLayers)
     ?? linesIn(3, rails)
-    ?? placeIn(2)
     ?? stationIn(12, stationHitLayers)
     ?? linesIn(8, rails);
 }
@@ -197,6 +210,12 @@ async function openGround(at: [number, number]) {
   else close(); // 海か、選んである所をもう一度押した
 }
 map.on("click", (e) => {
+  if (indoor.opened) {
+    const { x, y } = e.point;
+    const name = map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: indoorNameLayers })[0];
+    if (name) map.easeTo({ center: (name.geometry as GeoJSON.Point).coordinates as [number, number], zoom: Math.max(map.getZoom(), 18.5), duration: 500 });
+    return;
+  }
   const hit = hitAt(e.point);
   if (!hit) {
     // 路線や駅を選んでいるときは、まず選ぶのをやめる
@@ -206,16 +225,13 @@ map.on("click", (e) => {
   else if ("area" in hit) openArea(hit.area, { move: true });
   else if (hit.lines.length === 1) openLine(hit.lines[0]);
   else {
-    picks++;
-    highlight(null);
-    mark(null);
-    outline(null);
+    clear();
     chooseCard(card, hit.lines, actions);
   }
 });
 if (matchMedia("(hover: hover)").matches) {
-  map.on("mousemove", (e) => { if (!map.isMoving()) map.getCanvas().style.cursor = hitAt(e.point) ? "pointer" : ""; });
+  map.on("mousemove", (e) => { if (!map.isMoving() && !indoor.opened) map.getCanvas().style.cursor = hitAt(e.point) ? "pointer" : ""; });
 }
 addEventListener("keydown", (e) => e.key === "Escape" && close());
 
-if (import.meta.env.DEV) Object.assign(window, { map });
+if (import.meta.env.DEV) Object.assign(window, { map, hitAt, openStation, stations });

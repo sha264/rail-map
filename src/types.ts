@@ -18,11 +18,13 @@ export interface Line {
 export interface Station {
   name: string;
   kana: string;
-  /** 都道府県名 */
-  pref: string;
+  /** ある場所の県・市・区の id(大きい順) */
+  areas: string[];
   at: [number, number];
   /** 通っている路線の id */
   lines: string[];
+  /** 構内図の名前(public/indoor/<名前>.json)。ある駅だけ */
+  indoor?: string;
 }
 
 /** 都道府県・市(東京23区・町・村を含む)・政令市の区。形は public/areas/<id>.json */
@@ -30,10 +32,22 @@ export interface Area {
   id: string;
   name: string;
   kind: "pref" | "city" | "ward";
-  /** 属する県や市の名前。都道府県は空 */
-  within: string;
+  /** 属する県、市の id。都道府県は空 */
+  parents: string[];
   /** いちばん大きなかたまりの範囲。離島まで入れると引きすぎるので、移動先にはこちらを使う */
   main: [number, number, number, number];
   /** 離島もふくむ範囲 */
   box: [number, number, number, number];
+}
+
+/** 駅の構内図。scripts/build-indoor.ts が作る */
+export interface Indoor {
+  /** 最初に見せる範囲。start の階の改札とホームが収まる所 [西, 南, 東, 北] */
+  view: [number, number, number, number];
+  /** 最初に見せる階 */
+  start: number;
+  /** 元データの日付 */
+  date: string;
+  /** 上の階から順に */
+  floors: { level: number; label: string; data: GeoJSON.FeatureCollection }[];
 }

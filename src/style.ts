@@ -2,14 +2,16 @@ import type { ExpressionSpecification, FilterSpecification, LayerSpecification, 
 import about from "./generated/about.json";
 import { mapFonts, theme } from "./theme";
 
-const url = (path: string) => new URL(`${import.meta.env.BASE_URL}${path}`, document.baseURI).href;
+/** 版番号を付け、端末に残った古いデータと新しいプログラムが混ざらないようにする(混ざると、名前を押しても反応しないなどの不具合になる) */
+const url = (path: string) => new URL(`${import.meta.env.BASE_URL}${path}?v=${import.meta.env.DATA_VERSION}`, document.baseURI).href;
 export const dataUrl = (name: string) => url(`data/${name}`);
+export const indoorUrl = (id: string) => url(`indoor/${id}.json`);
 export const areaUrl = (id: string) => url(`areas/${id}.json`);
 /** 境界のタイル。ない場所(海)は取りに行かないよう、main.ts の "land://" が間に入る */
 export const tileUrl = (id: string) => url(`tiles/${id}.pbf`);
 
 /** 先頭の名前に含まれる Bold から太さが決まり、実際の書体は後ろの候補から選ばれる */
-const boldFont = ["Label Bold", ...mapFonts, "sans-serif"];
+export const boldFont = ["Label Bold", ...mapFonts, "sans-serif"];
 
 /** 線の太さ(拡大率, px)。同じ線路を走る路線は、この太さずつ横にずらして並べる */
 const WIDTHS: [number, number][] = [[4, 0.7], [6, 1.1], [8, 1.7], [10, 2.6], [12, 3.6], [14, 5.5], [16, 8]];
@@ -17,6 +19,9 @@ const byZoom = (value: (width: number) => unknown) =>
   ["interpolate", ["linear"], ["zoom"], ...WIDTHS.flatMap(([z, w]) => [z, value(w)])] as unknown as ExpressionSpecification;
 const width = (times = 1) => byZoom((w) => w * times);
 const offset = byZoom((w) => ["*", ["get", "slot"], w]);
+
+/** 実際の幅(m)で描く線の太さ。拡大率が1上がるごとに2倍になる(日本の真ん中あたりの緯度で計算) */
+export const meters = (m: number): ExpressionSpecification => ["interpolate", ["exponential", 2], ["zoom"], 14, (m * 2 ** 14) / 63_500, 21, (m * 2 ** 21) / 63_500];
 
 const isBullet: ExpressionSpecification = ["has", "bullet"];
 const nothing: FilterSpecification = ["==", ["get", "id"], ""];

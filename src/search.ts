@@ -1,9 +1,9 @@
 import { badge, el } from "./dom";
 import { buildEntries, searchEntries, type Entry } from "./search-match";
-import type { Line, Station } from "./types";
+import type { Area, Line, Station } from "./types";
 
 /** 検索欄。候補を選ぶと onPick を呼ぶ */
-export function setupSearch(lines: Line[], stations: Station[], onPick: (entry: Entry) => void) {
+export function setupSearch(lines: Line[], stations: Station[], areas: Map<string, Area>, onPick: (entry: Entry) => void) {
   const input = document.querySelector<HTMLInputElement>("#search")!;
   const list = document.querySelector<HTMLUListElement>("#search-results")!;
   const clear = document.querySelector<HTMLButtonElement>("#search-clear")!;
@@ -23,7 +23,7 @@ export function setupSearch(lines: Line[], stations: Station[], onPick: (entry: 
     } else {
       const station = stations[entry.index];
       const main = byId.get(station.lines[0])!.name;
-      li.append(el("span", "mark"), el("span", "", station.name), el("small", "", [station.pref, station.lines.length > 1 ? `${station.lines.length}路線` : main].filter(Boolean).join(" ")));
+      li.append(el("span", "mark"), el("span", "", station.name), el("small", "", [areas.get(station.areas[0])!.name, station.lines.length > 1 ? `${station.lines.length}路線` : main].filter(Boolean).join(" ")));
     }
     li.addEventListener("click", () => pick(index));
     return li;

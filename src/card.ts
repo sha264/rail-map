@@ -1,8 +1,8 @@
 import { badge, el } from "./dom";
-import type { Area, Line, Station } from "./types";
+import type { Area, Indoor, Line, Station } from "./types";
 
-interface Actions { onClose: () => void; onLine: (line: Line) => void; onStation: (index: number) => void }
-interface Data { lines: Map<string, Line>; stations: Station[] }
+interface Actions { onClose: () => void; onLine: (line: Line) => void; onStation: (index: number) => void; onArea: (area: Area) => void; onIndoor: (station: Station) => void }
+interface Data { lines: Map<string, Line>; stations: Station[]; areas: Map<string, Area> }
 
 function show(card: HTMLElement, onClose: () => void, ...children: Node[]) {
   const close = el("button", "card-close", "×");
@@ -11,6 +11,17 @@ function show(card: HTMLElement, onClose: () => void, ...children: Node[]) {
   close.addEventListener("click", onClose);
   card.replaceChildren(...children, close);
   card.hidden = false;
+}
+
+/** 県・市・区を大きい順に並べたボタン。押すとその範囲へ移る */
+function placeList(ids: string[], data: Data, { onArea }: Actions) {
+  return el("ul", "card-places", ...ids.map((id) => {
+    const area = data.areas.get(id)!;
+    const button = el("button", "", area.name);
+    button.type = "button";
+    button.addEventListener("click", () => onArea(area));
+    return el("li", "", button);
+  }));
 }
 
 function lineList(lines: Line[], { onLine }: Actions) {
@@ -23,13 +34,26 @@ function lineList(lines: Line[], { onLine }: Actions) {
 }
 
 export function stationCard(card: HTMLElement, station: Station, data: Data, actions: Actions) {
+  const indoor = el("button", "card-indoor", "構内図を見る");
+  indoor.type = "button";
+  indoor.addEventListener("click", () => actions.onIndoor(station));
   show(card, actions.onClose,
-    el("div", "card-title", el("h1", "", station.name), el("p", "", [station.kana, station.pref].filter(Boolean).join(" ・ "))),
+    el("div", "card-title", el("h1", "", station.name), el("p", "", station.kana)),
+    placeList(station.areas, data, actions),
+    ...(station.indoor ? [indoor] : []),
     lineList(station.lines.map((id) => data.lines.get(id)!), actions));
 }
 
-export function areaCard(card: HTMLElement, area: Area, actions: Actions) {
-  show(card, actions.onClose, el("div", "card-title", el("h1", "", area.name), ...(area.within ? [el("p", "", area.within)] : [])));
+export function areaCard(card: HTMLElement, area: Area, data: Data, actions: Actions) {
+  show(card, actions.onClose, el("div", "card-title", el("h1", "", area.name)), ...(area.parents.length ? [placeList(area.parents, data, actions)] : []));
+}
+
+export function indoorCard(card: HTMLElement, station: Station, plan: Indoor, actions: Actions) {
+  const credit = el("a", "", "© OpenStreetMap contributors");
+  credit.href = "https://www.openstreetmap.org/copyright";
+  credit.target = "_blank";
+  credit.rel = "noopener";
+  show(card, actions.onClose, el("div", "card-title", el("h1", "", `${station.name}駅の構内図`), el("p", "", `有志の地図から作成(${plan.date.replaceAll("-", "/")}時点)。実際と違う所があります `, credit)));
 }
 
 /** 同じ場所に何本も走っているとき、どの路線かを選んでもらう */

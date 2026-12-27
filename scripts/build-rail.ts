@@ -5,8 +5,9 @@
  * 路線ごとに、駅から駅へ実際の線路の上を最短でたどって形を決める。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { Line, Station } from "../src/types";
-import { CABLE_COLOR, CHECKED_ON, CLOSED, COMPANY_NAMES, EXTRA, FORMAL_NAME, LINE_NAMES, LOOPS, ONLY, SKIP, SPLIT } from "./overrides";
+import { contains, decodeShape } from "../src/area-shape";
+import type { Area, Line, Station } from "../src/types";
+import { CABLE_COLOR, CHECKED_ON, CLOSED, COMPANY_NAMES, EXTRA, FORMAL_NAME, INDOOR, LINE_NAMES, LOOPS, ONLY, SKIP, SPLIT } from "./overrides";
 import { railSources, VERSIONS, type Row } from "./sources";
 
 type Pt = [number, number];
@@ -313,14 +314,13 @@ for (const seed of chains.toSorted((a, b) => idsIn(b.key).length - idsIn(a.key).
 }
 
 // --- 駅をまとめる: 乗り換え駅として同じ組で、同じ名前のもの ---
-const PREFS = "北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県".split(" ");
-interface Hub { name: string; kana: string; pref: string; lines: Set<string>; dots: { at: Pt; lines: Set<string> }[] }
+interface Hub { name: string; kana: string; address: string; lines: Set<string>; dots: { at: Pt; lines: Set<string> }[] }
 const hubs = new Map<string, Hub>();
 const stopKeys = new Map<string, string[]>();
 for (const b of built) {
   for (const { row, at } of b.stops) {
     const k = `${row.station_g_cd}|${key(row.station_name)}`;
-    if (!hubs.has(k)) hubs.set(k, { name: text(row.station_name), kana: row.station_name_k, pref: PREFS[Number(row.pref_cd) - 1] ?? "", lines: new Set(), dots: [] });
+    if (!hubs.has(k)) hubs.set(k, { name: text(row.station_name), kana: row.station_name_k, address: row.address ?? "", lines: new Set(), dots: [] });
     const hub = hubs.get(k)!;
     hub.lines.add(b.line.id);
     // 線路の位置が離れているホームは、別の点にする
@@ -352,9 +352,38 @@ function simplify(c: Pt[], tolerance = 0.003): Pt[] {
 const round = (p: Pt): Pt => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5];
 /** 点が多い駅では、いちばん路線の多い点を代表にする */
 const mainDot = (h: Hub) => h.dots.toSorted((a, b) => b.lines.size - a.lines.size)[0];
+/** 県・市・区は、駅の位置がどの範囲に入るかで決める(形は build-land.ts が作る) */
+const areaList: (Area & { shape?: ReturnType<typeof decodeShape> })[] = JSON.parse(readFileSync("public/data/areas.json", "utf8"));
+const shapeOf = (a: (typeof areaList)[number]) => (a.shape ??= decodeShape(JSON.parse(readFileSync(`public/areas/${a.id}.json`, "utf8"))));
+const inKind = new Map(["city", "ward"].map((kind) => [kind, areaList.filter((a) => a.kind === kind)]));
+function areasAt({ name, address }: Hub, at: Pt): string[] {
+  const find = (kind: string, gap = 0) => inKind.get(kind)!.filter(({ box: [w, s, e, n] }) => at[0] >= w - gap && at[0] <= e + gap && at[1] >= s - gap && at[1] <= n + gap);
+  // 川崎駅のように境をまたぐ駅は、線路の位置だけでは決まらない。1km以内に駅の住所と同じ区・市があれば、そちらにする
+  const plain = address.normalize("NFKC").replace(/[ケヶ]/g, "ケ").replace(/\s/g, "");
+  const nameOf = (id: string) => areaList.find((a) => a.id === id)!.name;
+  const registered = [...find("ward", 0.012), ...find("city", 0.012)].find((a) => {
+    const [pref, ...rest] = [...a.parents.map(nameOf), a.name].map((n) => n.replace(/[ケヶ]/g, "ケ"));
+    if (!plain.startsWith(pref)) return false;
+    const local = plain.slice(pref.length);
+    return local.startsWith(rest.join("")) || local.replace(/^.{1,5}?郡/, "").startsWith(rest.join(""));
+  });
+  if (registered && (contains(shapeOf(registered), at) || Math.min(...shapeOf(registered).flat(2).map((p) => km(p, at))) < 1)) return [...registered.parents, registered.id];
+  const ward = find("ward").find((a) => contains(shapeOf(a), at));
+  const place = ward ?? find("city").find((a) => contains(shapeOf(a), at));
+  if (place) return [...place.parents, place.id];
+  // 海の上の駅や所属未定の埋立地: いちばん近い市区町村にする
+  const near = find("city", 0.02).map((a) => ({ a, d: Math.min(...shapeOf(a).flat(2).map((p) => km(p, at))) })).sort((p, q) => p.d - q.d)[0];
+  if (!near) throw new Error(`${name}: どの市区町村にも入らない`);
+  warnings.push(`${name}: 市区町村の範囲の外なので、${(near.d * 1000).toFixed(0)}m 先の${near.a.name}にした`);
+  return [...near.a.parents, near.a.id];
+}
 const stations: Station[] = hubKeys.map((k) => {
   const h = hubs.get(k)!;
-  return { name: h.name, kana: h.kana, pref: h.pref, at: round(mainDot(h).at), lines: [...h.lines] };
+  const at = round(mainDot(h).at);
+  const areas = areasAt(h, at);
+  const pref = areaList.find((a) => a.id === areas[0])!.name;
+  const indoor = INDOOR.find((i) => i.pref === pref && i.stations.includes(h.name))?.id;
+  return { name: h.name, kana: h.kana, areas, at, lines: [...h.lines], ...(indoor && { indoor }) };
 });
 
 const lines: Line[] = built.map((b) => {

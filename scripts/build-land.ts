@@ -85,6 +85,8 @@ const boxOf = (ring: Pt[]) => ring.reduce((b, [x, y]) => [Math.min(b[0], x), Mat
 const sizeOf = (ring: Pt[]) => Math.abs(ring.slice(1).reduce((sum, [x, y], i) => sum + ring[i][0] * y - x * ring[i][1], 0));
 let areaBytes = 0, areaBiggest = 0;
 const featuresOf = (name: string): any[] => JSON.parse(readFileSync(`${tmp}/${name}.json`, "utf8")).features;
+/** 名前から id。市は、区から親をたどる政令市だけが要る(町村は同じ県に同じ名前がある) */
+const idOf = new Map<string, string>(featuresOf("areas").filter((f) => f.properties.kind !== "ward").map(({ properties: p }) => [p.kind === "pref" ? p.name : p.pref + p.name, p.id]));
 const areas = [...featuresOf("pref-areas"), ...featuresOf("areas").filter((f) => f.properties.kind !== "pref")].map(({ geometry, properties: { id, name, kind, pref, city } }: any) => {
   const parts: Pt[][][] = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
   const body = JSON.stringify(parts.map((p) => p.map(encodeRing)));
@@ -92,7 +94,7 @@ const areas = [...featuresOf("pref-areas"), ...featuresOf("areas").filter((f) =>
   areaBytes += body.length; areaBiggest = Math.max(areaBiggest, body.length);
   const main = parts.map((p) => p[0]).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
   // main: 移動先。離島まで入れると引きすぎるので、いちばん大きなかたまりだけ / box: 全体の範囲
-  return { id, name, kind, within: kind === "pref" ? "" : kind === "ward" ? `${pref} ${city}` : pref, main: boxOf(main), box: boxOf(parts.flatMap((p) => p[0])) };
+  return { id, name, kind, parents: kind === "pref" ? [] : [idOf.get(pref), ...(kind === "ward" ? [idOf.get(pref + city)] : [])], main: boxOf(main), box: boxOf(parts.flatMap((p) => p[0])) };
 });
 writeFileSync("public/data/areas.json", JSON.stringify(areas));
 console.log(`範囲 ${areas.length}件 / ${(areaBytes / 1e6).toFixed(1)}MB / 最大 ${Math.round(areaBiggest / 1000)}KB`);
