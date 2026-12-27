@@ -1,0 +1,73 @@
+/**
+ * 陸地・湖と、都道府県・市区町村の境界を、拡大率ごとの小さなタイルに分けて作る。 npm run data
+ * 名前も同じタイルに入れる。全国の境界は細かいので、1つのファイルにするとスマホで重い。見えている所だけを読み込ませる。
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import GeoJSONVT from "geojson-vt";
+import vtpbf from "vt-pbf";
+import { landSources } from "./sources";
+
+const { city, lake } = await landSources();
+const tmp = ".data-src/land";
+rmSync(tmp, { recursive: true, force: true });
+mkdirSync(tmp, { recursive: true });
+const mapshaper = (...args: string[]) => execFileSync("node", ["--max-old-space-size=8192", "node_modules/mapshaper/bin/mapshaper", ...args], { stdio: ["ignore", "inherit", "inherit"] });
+const lakeShp = readdirSync(lake).find((f) => f.endsWith(".shp"))!;
+mapshaper(
+  "-i", city, "encoding=utf8", "name=city",
+  "-simplify", "dp", "interval=12", "keep-shapes",
+  // 政令市の区も1つずつ。所属未定の埋立地などは、県の中の1つとしてまとめる
+  "-each", "pref=N03_001, code=N03_007 || (N03_001+'?')",
+  // 名前: 政令市は「市」と「区」の2段、ほかは市・東京23区・町・村。所属未定の土地には付けない
+  "-each", "city=N03_004 || '', ward=N03_005 || ''",
+  "-dissolve", "code", "copy-fields=pref,city,ward",
+  "-innerlines", "+", "name=muni", "where=A.pref == B.pref",
+  "-innerlines", "+", "name=pref", "target=city", "where=A.pref != B.pref",
+  "-dissolve", "+", "name=land", "target=city",
+  "-dissolve", "pref", "+", "name=name-pref", "target=city", "-each", "name=pref, kind='pref'",
+  "-filter", "+", "name=name-city", "target=city", "code.indexOf('?') < 0 && city != '所属未定地'", "-each", "key=ward ? pref+city : code", "-dissolve", "key", "copy-fields=city", "-each", "name=city, kind='city'",
+  "-filter", "+", "name=name-ward", "target=city", "code.indexOf('?') < 0 && ward != ''", "-each", "name=ward, kind='ward'",
+  // 文字の位置は、いちばん大きなかたまりの内側の真ん中
+  "-points", "inner", "target=name-pref,name-city,name-ward", "-filter-fields", "name,kind", "target=name-pref,name-city,name-ward",
+  "-merge-layers", "name=names", "target=name-pref,name-city,name-ward",
+  "-o", `${tmp}/`, "format=geojson", "precision=0.00001", "target=muni,pref,land,names",
+);
+mapshaper("-i", `${lake}/${lakeShp}`, "name=lake", "-simplify", "dp", "interval=12", "-dissolve", "-o", `${tmp}/lake.json`, "format=geojson", "precision=0.00001");
+
+/** スマホで日本全体を表示すると拡大率は4を下回る */
+const MIN_ZOOM = 3;
+const MAX_ZOOM = 10;
+const out = "public/tiles";
+if (existsSync(out)) rmSync(out, { recursive: true });
+const read = (name: string) => {
+  const g = JSON.parse(readFileSync(`${tmp}/${name}.json`, "utf8"));
+  const features = g.type === "GeometryCollection" ? g.geometries.map((geometry: any) => ({ geometry })) : g.features;
+  return { type: "FeatureCollection", features: features.map(({ geometry, properties }: any) => ({ type: "Feature", properties: name === "names" ? properties : {}, geometry })) };
+};
+const layers = Object.entries({ land: 0, lake: 4, muni: 7, pref: 0, names: 5 }).map(([name, from]) => ({
+  name, from, index: new GeoJSONVT(read(name) as any, { maxZoom: MAX_ZOOM, indexMaxZoom: 6, indexMaxPoints: 0, tolerance: 3, buffer: 64 }),
+}));
+const list: string[] = [];
+let count = 0, bytes = 0, biggest = 0;
+const build = (z: number, x: number, y: number) => {
+  const tiles: Record<string, any> = {};
+  for (const { name, from, index } of layers) {
+    const t = z >= from && index.getTile(z, x, y);
+    if (t && t.features.length) tiles[name] = t;
+  }
+  if (!Object.keys(tiles).length) return;
+  if (z >= MIN_ZOOM) {
+    const body = vtpbf.fromGeojsonVt(tiles, { version: 2 });
+    mkdirSync(`${out}/${z}/${x}`, { recursive: true });
+    writeFileSync(`${out}/${z}/${x}/${y}.pbf`, body);
+    list.push(`${z}/${x}/${y}`);
+    count++; bytes += body.length; biggest = Math.max(biggest, body.length);
+  }
+  if (z < MAX_ZOOM) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) build(z + 1, x * 2 + i, y * 2 + j);
+};
+build(0, 0, 0);
+// 海だけの場所にはタイルがない。画面側が無駄に取りに行かないよう、ある番号の一覧を渡す
+mkdirSync("src/generated", { recursive: true });
+writeFileSync("src/generated/tiles.json", JSON.stringify(list));
+console.log(`タイル ${count}枚 / ${(bytes / 1e6).toFixed(1)}MB / 最大 ${Math.round(biggest / 1000)}KB`);

@@ -1,0 +1,28 @@
+{
+  "name": "rail-map",
+  "version": "1.0.0",
+  "description": "実際の位置で見る日本の鉄道路線図",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "data": "tsx scripts/build-land.ts && tsx scripts/build-rail.ts",
+    "data:rail": "tsx scripts/build-rail.ts",
+    "check": "tsc --noEmit && tsx scripts/check-data.ts",
+    "build": "npm run check && vite build",
+    "preview": "vite preview",
+    "perf": "vite build && tsx scripts/perf.ts"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "geojson-vt": "^5.0.4",
+    "mapshaper": "^0.8.35",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vt-pbf": "^3.1.3"
+  }
+}

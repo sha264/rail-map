@@ -1,0 +1,89 @@
+/** 生成データの抜け・食い違いを見つける。npm run check / npm run build で走る */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { buildEntries, searchEntries } from "../src/search-match";
+import type { Line, Station } from "../src/types";
+
+const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+const lines: Line[] = json("public/data/lines.json");
+const stations: Station[] = json("public/data/stations.json");
+const rails: any[] = json("public/data/rail.geojson").features;
+const dots: any[] = json("public/data/stations.geojson").features;
+const errors: string[] = [];
+const expect = (ok: unknown, message: string) => { if (!ok) errors.push(message); };
+
+type Pt = [number, number];
+/** 点から線分までの距離(km) */
+function distance(p: Pt, a: Pt, b: Pt) {
+  const kx = 111.32 * Math.cos((p[1] * Math.PI) / 180), ky = 110.95;
+  const [ax, ay, bx, by] = [(a[0] - p[0]) * kx, (a[1] - p[1]) * ky, (b[0] - p[0]) * kx, (b[1] - p[1]) * ky];
+  const [dx, dy] = [bx - ax, by - ay];
+  const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+const partsOf = new Map<string, Pt[][]>();
+for (const { geometry: g, properties: p } of rails) {
+  const parts: Pt[][] = g.type === "LineString" ? [g.coordinates] : g.coordinates;
+  partsOf.set(p.id, [...(partsOf.get(p.id) ?? []), ...parts]);
+}
+
+const byId = new Map(lines.map((l) => [l.id, l]));
+expect(byId.size === lines.length, "路線の番号が重複している");
+expect(lines.length > 600 && stations.length > 9000, `路線か駅が少なすぎる(${lines.length} / ${stations.length})`);
+for (const l of lines) {
+  const label = `${l.company} ${l.name}`;
+  expect(/^#[0-9A-F]{6}$/i.test(l.color), `${label}: 色がおかしい(${l.color})`);
+  expect(l.stations.length > 1, `${label}: 駅が足りない`);
+  const parts = partsOf.get(l.id);
+  if (!parts) { errors.push(`${label}: 地図の線がない`); continue; }
+  for (const i of l.stations) {
+    const s = stations[i];
+    expect(s?.lines.includes(l.id), `${label}: ${s?.name ?? i} の側にこの路線がない`);
+    // 乗り換え駅の座標は代表の1点なので、その路線の点のうち近いものを使う
+    const at = dots.filter((d) => d.properties.station === i && d.properties.lines.includes(`,${l.id},`)).map((d) => d.geometry.coordinates as Pt);
+    const far = Math.min(...at.flatMap((p) => parts.flatMap((c) => c.slice(1).map((b, k) => distance(p, c[k], b)))));
+    expect(far < 0.3, `${label}: ${s.name} が線路から${far.toFixed(2)}km 離れている`);
+  }
+}
+for (const s of stations) {
+  expect(s.at[0] > 122 && s.at[0] < 149 && s.at[1] > 24 && s.at[1] < 46, `${s.name}: 日本の外にある`);
+  for (const id of s.lines) expect(byId.has(id), `${s.name}: 路線 ${id} がない`);
+}
+expect(dots.filter((d) => d.properties.name).length === stations.length, "駅名の数が駅の数と合わない");
+
+// 代表的な路線の色(公式の路線記号の色)と、つながり
+const line = (company: string, name: string) => lines.find((l) => l.company === company && l.name === name);
+const colorNear = (a: string, b: string) => [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) < 40);
+for (const [company, name, color] of [
+  ["JR東日本", "山手線", "#80C241"], ["JR東日本", "京浜東北線", "#00B2E5"], ["JR東日本", "京葉線", "#C9242F"], ["JR西日本", "大阪環状線", "#E80000"],
+  ["東京メトロ", "東京メトロ銀座線", "#FF9500"], ["東京メトロ", "東京メトロ丸ノ内線", "#F62E36"], ["東急電鉄", "東急東横線", "#DA0442"],
+]) {
+  const l = line(company, name);
+  expect(l, `${company} ${name}がない`);
+  if (l) expect(colorNear(l.color, color), `${name}: 色が違う(${l.color}、期待は ${color})`);
+}
+for (const name of ["留萌本線"]) expect(!lines.some((l) => l.name === name), `${name}: 廃止されたのに載っている`);
+
+// 境界のタイルと、画面に渡す一覧が合っているか
+const tiles: string[] = json("src/generated/tiles.json");
+const files = readdirSync("public/tiles", { recursive: true }).filter((f) => String(f).endsWith(".pbf")).length;
+expect(files === tiles.length, `境界のタイルが ${files}枚、一覧が ${tiles.length}枚`);
+for (const id of ["3/7/3", "4/14/6", "10/909/403"]) expect(existsSync(`public/tiles/${id}.pbf`), `境界のタイル ${id} がない`);
+
+const tileNames = tiles.filter((id) => id.startsWith("10/")).map((id) => readFileSync(`public/tiles/${id}.pbf`));
+for (const name of ["東京都", "千代田区", "横浜市", "鶴見区", "当別町", "那覇市"]) expect(tileNames.some((t) => t.includes(name)), `地名: ${name}がない`);
+expect(!tileNames.some((t) => t.includes("所属未定地")), "地名: 所属未定地が名前として入っている");
+
+// 検索: 代表的な入力で、期待する候補が先頭に来るか
+const entries = buildEntries(lines, stations);
+for (const [input, expected] of [
+  ["東京", "東京"], ["しんじゅく", "新宿"], ["梅田", "梅田"], ["やまのてせん", "山手線"], ["東横", "東急東横線"], ["四ツ谷", "四ツ谷"], ["市ヶ谷", "市ケ谷"], ["銀座線", "東京メトロ銀座線"], ["博多駅", "博多"],
+]) {
+  const first = searchEntries(entries, input)[0]?.name;
+  expect(first === expected, `検索「${input}」: 先頭が ${first ?? "なし"}(期待は ${expected})`);
+}
+
+if (errors.length) {
+  console.error(errors.slice(0, 60).map((e) => `- ${e}`).join("\n") + `\n計 ${errors.length}件`);
+  process.exit(1);
+}
+console.log(`データ確認OK: 路線 ${lines.length} / 駅 ${stations.length} / 境界タイル ${tiles.length}`);
