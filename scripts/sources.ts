@@ -66,6 +66,51 @@ export async function landSources() {
   return { city: `${city}/${VERSIONS.city}.shp`, lake };
 }
 
+const OVERPASS = { url: "https://overpass-api.de/api/interpreter", headers: { "User-Agent": "rail-map-build/1.0" } };
+async function overpass(query: string) {
+  const res = await fetch(OVERPASS.url, { method: "POST", headers: OVERPASS.headers, body: new URLSearchParams({ data: query }) });
+  if (!res.ok) throw new Error(`Overpass: ${res.status}`);
+  const text = await res.text();
+  // 時間切れでも 200 で途中までの結果が返るので、注記を必ず見る
+  const { remark } = JSON.parse(text);
+  if (remark) throw new Error(`Overpass: ${remark}`);
+  return text;
+}
+
+export interface RoadWay { id: number; nodes: number[]; geometry: { lon: number; lat: number }[]; tags: Record<string, string> }
+export interface RoadRelation { tags: Record<string, string>; members: { type: string; ref: number }[] }
+/** 道路。OpenStreetMap の自動車専用道路・国道と、国道の一覧(route relation)。公共のサーバーに負担をかけないよう、南北に分けて間を空けて取る */
+export async function roadSources() {
+  const dir = `${DIR}/roads`;
+  mkdirSync(dir, { recursive: true });
+  const japan = 'area["ISO3166-1"="JP"][admin_level=2]->.jp;';
+  const national = 'rel["route"="road"]["network"="JP:national"](area.jp)';
+  const cuts = [20, 32.8, 33.7, 34.4, 34.9, 35.4, 35.9, 36.7, 38, 40.5, 46];
+  const queries = [
+    ["relations", `${national};out body;`],
+    // 登山道や階段の国道など、国道の一覧に入っているその他の道
+    ["others", `${national};way(r)["highway"]["ref"]["highway"!~"^(trunk|motorway|construction|proposed|planned)$|_link$"];out body geom;`],
+    ...cuts.slice(1).map((north, i) => [`ways-${i}`, `way["highway"~"^(motorway|trunk)$"](area.jp)(${cuts[i]},122,${north},154);out body geom;`]),
+  ];
+  const files = [];
+  for (const [name, query] of queries) {
+    const path = `${dir}/${name}.json`;
+    if (!existsSync(path)) {
+      const text = await overpass(`[out:json][timeout:300];${japan}${query}`);
+      writeFileSync(path, text);
+      await new Promise((done) => setTimeout(done, 20_000));
+    }
+    files.push(JSON.parse(readFileSync(path, "utf8")));
+  }
+  const [relations, ...ways] = files;
+  return {
+    date: (relations.osm3s.timestamp_osm_base as string).slice(0, 10),
+    relations: relations.elements as RoadRelation[],
+    // 境目をまたぐ道は両方に入っている
+    ways: [...new Map<number, RoadWay>(ways.flatMap((f) => f.elements as RoadWay[]).map((w) => [w.id, w])).values()],
+  };
+}
+
 /** 駅の構内。OpenStreetMap から範囲を区切って取る */
 export async function indoorSource(id: string, box: [number, number, number, number]) {
   const path = `${DIR}/osm/${id}.json`;
@@ -76,9 +121,7 @@ export async function indoorSource(id: string, box: [number, number, number, num
       'way["highway"~"^(footway|pedestrian|path)$"]["level"]', 'way["conveying"]', 'nwr["amenity"~"^(toilets|luggage_locker|cafe|restaurant|fast_food)$"]["level"]',
       'nwr["barrier"="turnstile"]', 'nwr["shop"]["level"]', 'way["railway"~"^(rail|subway|light_rail)$"]["level"]', 'nwr["building:part"]["level"]',
     ].map((q) => `${q}(${box.join()});`).join("");
-    const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "User-Agent": "rail-map-build/1.0" }, body: new URLSearchParams({ data: `[out:json][timeout:60];(${wanted});out body geom;` }) });
-    if (!res.ok) throw new Error(`${id}: ${res.status}`);
-    writeFileSync(path, await res.text());
+    writeFileSync(path, await overpass(`[out:json][timeout:60];(${wanted});out body geom;`));
   }
   return JSON.parse(readFileSync(path, "utf8"));
 }

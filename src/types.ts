@@ -51,3 +51,25 @@ export interface Indoor {
   /** 上の階から順に */
   floors: { level: number; label: string; data: GeoJSON.FeatureCollection }[];
 }
+
+/** 高速道路(自動車専用道路をふくむ)か国道の1本。scripts/build-roads.ts が作る */
+export interface Road {
+  id: string;
+  kind: "expressway" | "national";
+  name: string;
+  /** 読み。検索に使う */
+  words: string[];
+  /** 「E1」「C2」、国道は番号。番号のない高速道路は空 */
+  symbols: string[];
+  bounds: [number, number, number, number];
+  /** 国道の起点と終点(元データにあるものだけ) */
+  from?: string;
+  to?: string;
+}
+export interface Roads {
+  /** 元データの日付 */
+  date: string;
+  roads: Road[];
+  /** あるタイルの番号。ない場所には取りに行かない */
+  tiles: Record<Road["kind"], string[]>;
+}

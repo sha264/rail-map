@@ -8,6 +8,7 @@
     "dev": "vite",
     "data": "tsx scripts/build-land.ts && npm run data:rail",
     "data:rail": "tsx scripts/build-rail.ts && npm run data:indoor",
+    "data:roads": "tsx scripts/build-roads.ts",
     "check": "tsc --noEmit && tsx scripts/check-data.ts",
     "check:taps": "tsx scripts/check-taps.ts",
     "build": "npm run check && vite build",
