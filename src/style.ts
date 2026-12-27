@@ -7,6 +7,11 @@ const url = (path: string) => new URL(`${import.meta.env.BASE_URL}${path}?v=${im
 export const dataUrl = (name: string) => url(`data/${name}`);
 export const indoorUrl = (id: string) => url(`indoor/${id}.json`);
 export const areaUrl = (id: string) => url(`areas/${id}.json`);
+/**
+ * 地図に直接渡す GeoJSON。読むのは main.ts の "page://" で、地図の別スレッドには読ませない。
+ * iPhone では別スレッドからの通信が端末内の保存(README の「端末への保存」)を通らず、圏外で線や駅が出なくなる
+ */
+const pageData = (name: string) => `page://${name}`;
 /** 境界のタイル。ない場所(海)は取りに行かないよう、main.ts の "land://" が間に入る */
 export const tileUrl = (id: string) => url(`tiles/${id}.pbf`);
 
@@ -120,8 +125,8 @@ export const mapStyle: StyleSpecification = {
       type: "vector", tiles: ["land://{z}/{x}/{y}"], minzoom: 3, maxzoom: 10,
       attribution: `国土数値情報(国土交通省)を加工 / 駅の並び: TrainLCD / ${about.checkedOn} 確認`,
     },
-    rail: { type: "geojson", data: dataUrl("rail.geojson"), tolerance: 0.3 },
-    stations: { type: "geojson", data: dataUrl("stations.geojson"), tolerance: 0 },
+    rail: { type: "geojson", data: pageData("rail.geojson"), tolerance: 0.3 },
+    stations: { type: "geojson", data: pageData("stations.geojson"), tolerance: 0 },
     area: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     picked: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
   },

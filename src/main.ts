@@ -20,6 +20,11 @@ addProtocol("land", async ({ url }, { signal }) => {
   if (!res.ok) throw new Error(`${id}: ${res.status}`);
   return { data: await res.arrayBuffer() };
 });
+addProtocol("page", async ({ url }, { signal }) => {
+  const res = await fetch(dataUrl(url.slice("page://".length)), { signal });
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return { data: await res.json() };
+});
 
 const load = <T>(name: string) => fetch(dataUrl(name)).then((r) => r.json() as Promise<T>);
 const loading = Promise.all([load<Line[]>("lines.json"), load<Station[]>("stations.json"), load<Area[]>("areas.json")]);
