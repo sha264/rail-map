@@ -51,6 +51,12 @@ Vite + TypeScript + MapLibre GL JS。
 
 `public/data` `public/tiles` `public/areas` `public/indoor` `src/fonts` `src/generated` は自動生成。手で直さない。
 
+## 端末への保存
+
+https://sha264.github.io/ をアプリとして開くと、このサイトも丸ごと端末に保存され、圏外でも開ける。仕組みは [sha264.github.io](https://github.com/sha264/sha264.github.io) の README にある。公開のとき `dist/` の全ファイルが自動で対象になるので、ファイルを足しても作業はない。
+
+- 地図に渡す GeoJSON は `src/style.ts` の `pageData` を通す。地図の別スレッドに読ませると、iPhone の圏外で出ない
+
 ## データの出どころ
 
 - 線路・駅の位置、行政区域、湖沼: 国土数値情報(国土交通省)を加工して作成。画面に出典を必ず出す
