@@ -1,5 +1,5 @@
 import { badge, el } from "./dom";
-import type { Line, Station } from "./types";
+import type { Area, Line, Station } from "./types";
 
 interface Actions { onClose: () => void; onLine: (line: Line) => void; onStation: (index: number) => void }
 interface Data { lines: Map<string, Line>; stations: Station[] }
@@ -26,6 +26,10 @@ export function stationCard(card: HTMLElement, station: Station, data: Data, act
   show(card, actions.onClose,
     el("div", "card-title", el("h1", "", station.name), el("p", "", [station.kana, station.pref].filter(Boolean).join(" ・ "))),
     lineList(station.lines.map((id) => data.lines.get(id)!), actions));
+}
+
+export function areaCard(card: HTMLElement, area: Area, actions: Actions) {
+  show(card, actions.onClose, el("div", "card-title", el("h1", "", area.name), ...(area.within ? [el("p", "", area.within)] : [])));
 }
 
 /** 同じ場所に何本も走っているとき、どの路線かを選んでもらう */

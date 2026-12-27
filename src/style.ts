@@ -1,14 +1,15 @@
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleSpecification } from "maplibre-gl";
 import about from "./generated/about.json";
-import { theme } from "./theme";
+import { mapFonts, theme } from "./theme";
 
 const url = (path: string) => new URL(`${import.meta.env.BASE_URL}${path}`, document.baseURI).href;
 export const dataUrl = (name: string) => url(`data/${name}`);
+export const areaUrl = (id: string) => url(`areas/${id}.json`);
 /** 境界のタイル。ない場所(海)は取りに行かないよう、main.ts の "land://" が間に入る */
 export const tileUrl = (id: string) => url(`tiles/${id}.pbf`);
 
 /** 先頭の名前に含まれる Bold から太さが決まり、実際の書体は後ろの候補から選ばれる */
-const boldFont = ["Label Bold", "Hiragino Sans", "Noto Sans JP", "Yu Gothic", "Meiryo", "sans-serif"];
+const boldFont = ["Label Bold", ...mapFonts, "sans-serif"];
 
 /** 線の太さ(拡大率, px)。同じ線路を走る路線は、この太さずつ横にずらして並べる */
 const WIDTHS: [number, number][] = [[4, 0.7], [6, 1.1], [8, 1.7], [10, 2.6], [12, 3.6], [14, 5.5], [16, 8]];
@@ -82,6 +83,11 @@ const nameInTime: ExpressionSpecification = ["<=", ["get", "zoom"], ["zoom"]];
 export const railHitLayers = ["rail", "bullet", "bullet-under"];
 export const selectedHitLayers = ["rail-on", "bullet-on"];
 export const stationHitLayers = ["stations", "stations-on", "names", "names-on"];
+export const stationNameLayers = ["names", "names-on"];
+export const placeHitLayers = ["place-pref", "place-city", "place-ward"];
+
+/** 選んだ県・市・区の名前だけを濃くする */
+export const placeColor = (id: string | null): ExpressionSpecification | string => (id ? ["case", ["==", ["get", "id"], id], theme.text, theme.place] : theme.place);
 
 /** 路線を選んだとき・外したときに変える所。選んだ路線だけを濃く、ほかは薄くする */
 export function lineSelection(id: string | null) {
@@ -111,6 +117,7 @@ export const mapStyle: StyleSpecification = {
     },
     rail: { type: "geojson", data: dataUrl("rail.geojson"), tolerance: 0.3 },
     stations: { type: "geojson", data: dataUrl("stations.geojson"), tolerance: 0 },
+    area: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     picked: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
   },
   layers: [
@@ -122,6 +129,8 @@ export const mapStyle: StyleSpecification = {
     },
     { id: "pref", type: "line", source: "land", "source-layer": "pref", layout: round, paint: { "line-color": theme.pref, "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.8, 7, 1.8, 10, 3, 14, 5] } },
     { id: "lake", type: "fill", source: "land", "source-layer": "lake", paint: { "fill-color": theme.sea } },
+    { id: "area", type: "fill", source: "area", paint: { "fill-color": theme.area } },
+    { id: "area-edge", type: "line", source: "area", layout: round, paint: { "line-color": theme.text, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.4, 10, 2.4, 14, 3.5] } },
     // 引くと都道府県、寄ると市、さらに寄ると政令市の区(下の層ほど、ぶつかったとき譲る)
     placeNames("ward", 11, 17, [12, 20], 0.1),
     placeNames("city", 9, 17, [11.5, 22], 0.12),

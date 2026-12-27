@@ -66,6 +66,17 @@ export async function landSources() {
   return { city: `${city}/${VERSIONS.city}.shp`, lake };
 }
 
+/** 丸ゴシック体(Zen Maru Gothic、OFL)。太さは画面で使う2つだけ */
+export async function fontSources() {
+  const files: Record<string, string> = {};
+  mkdirSync(`${DIR}/font`, { recursive: true });
+  for (const weight of ["Medium", "Bold"]) {
+    files[weight] = `${DIR}/font/ZenMaruGothic-${weight}.ttf`;
+    if (!existsSync(files[weight])) writeFileSync(files[weight], await get(`https://raw.githubusercontent.com/google/fonts/main/ofl/zenmarugothic/ZenMaruGothic-${weight}.ttf`));
+  }
+  return files;
+}
+
 export type Row = Record<string, string>;
 function parseCsv(text: string): Row[] {
   const rows: string[][] = [[]];

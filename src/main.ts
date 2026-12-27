@@ -2,12 +2,13 @@ import { addProtocol, AttributionControl, Map as RailMap, setWorkerUrl, type Geo
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { chooseCard, lineCard, stationCard } from "./card";
+import { areaAt, shapeOf } from "./areas";
+import { areaCard, chooseCard, lineCard, stationCard } from "./card";
 import tileList from "./generated/tiles.json";
 import { setupSearch } from "./search";
-import { dataUrl, lineSelection, mapStyle, railHitLayers, selectedHitLayers, stationHitLayers, tileUrl } from "./style";
-import { mapFont } from "./theme";
-import type { Line, Station } from "./types";
+import { dataUrl, lineSelection, mapStyle, placeColor, placeHitLayers, railHitLayers, selectedHitLayers, stationHitLayers, stationNameLayers, tileUrl } from "./style";
+import { mapFonts } from "./theme";
+import type { Area, Line, Station } from "./types";
 
 setWorkerUrl(workerUrl);
 const tiles = new Set(tileList as string[]);
@@ -20,7 +21,7 @@ addProtocol("land", async ({ url }, { signal }) => {
 });
 
 const load = <T>(name: string) => fetch(dataUrl(name)).then((r) => r.json() as Promise<T>);
-const loading = Promise.all([load<Line[]>("lines.json"), load<Station[]>("stations.json")]);
+const loading = Promise.all([load<Line[]>("lines.json"), load<Station[]>("stations.json"), load<Area[]>("areas.json")]);
 
 const container = document.querySelector<HTMLElement>("#map")!;
 const card = document.querySelector<HTMLElement>("#card")!;
@@ -34,7 +35,7 @@ const map = new RailMap({
   maxBounds: [[112, 16], [164, 52]],
   minZoom: 3.5,
   maxZoom: 16,
-  localIdeographFontFamily: mapFont,
+  localIdeographFontFamily: mapFonts.map((f) => `"${f}"`).join(),
   dragRotate: false,
   pitchWithRotate: false,
   touchPitch: false,
@@ -69,8 +70,9 @@ on("zoom-out", () => map.easeTo({ zoom: map.getZoom() - 1, duration: 350 }));
 const coveredHeight = () => (!card.hidden && card.offsetWidth > container.clientWidth * 0.6 ? card.offsetHeight + 16 : 0);
 
 const ready = new Promise<void>((done) => map.once("style.load", () => done()));
-const [[lineList, stations]] = await Promise.all([loading, ready]);
+const [[lineList, stations, areas]] = await Promise.all([loading, ready]);
 const lines = new Map(lineList.map((l) => [l.id, l]));
+const areaById = new Map(areas.map((a) => [a.id, a]));
 const data = { lines, stations };
 
 let selectedLine: string | null = null;
@@ -88,27 +90,60 @@ function mark(station: Station | null) {
   });
 }
 
+let selectedArea: string | null = null;
+async function outline(area: Area | null) {
+  const id = area?.id ?? null;
+  if (id === selectedArea) return;
+  selectedArea = id;
+  const source = map.getSource<GeoJSONSource>("area")!;
+  for (const layer of placeHitLayers) map.setPaintProperty(layer, "text-color", placeColor(id));
+  source.setData({ type: "FeatureCollection", features: [] });
+  if (!id) return;
+  const coordinates = await shapeOf(id);
+  // 読み込みを待つ間に、別のものが選ばれているかもしれない
+  if (id === selectedArea) source.setData({ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates } });
+}
+
+/** 何かを選ぶたびに増える番号。あとから届いた古い結果を捨てるのに使う */
+let picks = 0;
 const actions = {
   onClose: close,
   onLine: (line: Line) => openLine(line),
   onStation: (index: number) => openStation(index, { fly: true }),
 };
 function close() {
+  picks++;
   highlight(null);
   mark(null);
+  outline(null);
   card.hidden = true;
   if (map.getPadding().bottom) map.easeTo({ padding: { bottom: 0 }, duration: 300 });
 }
-function openLine(line: Line) {
-  highlight(line.id);
-  mark(null);
-  lineCard(card, line, data, actions);
-  const [west, south, east, north] = line.bounds;
+function fit([west, south, east, north]: Line["bounds"]) {
   map.setPadding({ bottom: 0 }); // 下の余白は、ここから先は fitBounds に任せる
   map.fitBounds([[west, south], [east, north]], { padding: { top: 84, left: 36, right: 36, bottom: 36 + coveredHeight() }, maxZoom: 14, duration: 900 });
 }
+function openLine(line: Line) {
+  picks++;
+  highlight(line.id);
+  mark(null);
+  outline(null);
+  lineCard(card, line, data, actions);
+  fit(line.bounds);
+}
+/** 名前を押したときは全体が見える所へ動かす。地面を押したときは、見ている場所のまま目立たせる */
+function openArea(area: Area, { move }: { move: boolean }) {
+  picks++;
+  highlight(null);
+  mark(null);
+  outline(area).catch(console.error);
+  areaCard(card, area, actions);
+  if (move) fit(area.main);
+}
 function openStation(index: number, { fly = false } = {}) {
   const station = stations[index];
+  picks++;
+  outline(null);
   // 選んだ路線の駅なら、その路線を目立たせたままにする
   if (selectedLine && !station.lines.includes(selectedLine)) highlight(null);
   mark(station);
@@ -121,32 +156,60 @@ function openStation(index: number, { fly = false } = {}) {
 setupSearch(lineList, stations, (entry) => (entry.kind === "line" ? openLine(lineList[entry.index]) : openStation(entry.index, { fly: true })));
 on("home", () => { close(); map.fitBounds(JAPAN, { duration: 900 }); });
 
-type Hit = { station: number } | { lines: Line[] } | null;
-/** 指先の近くの駅、なければ路線を探す */
+type Hit = { station: number } | { lines: Line[] } | { area: Area } | null;
+/** 指先にあるものを探す。文字を押したらその文字のもの、次に近くの駅、路線の順 */
 function hitAt({ x, y }: { x: number; y: number }): Hit {
-  const around = (r: number): [PointLike, PointLike] => [[x - r, y - r], [x + r, y + r]];
-  const nearest = map.queryRenderedFeatures(around(12), { layers: stationHitLayers })
-    .map((f) => {
-      const p = map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
-      // 名前を押したときは点が遠くても当たりにする
-      return { station: f.properties.station as number, d: Math.hypot(p.x - x, p.y - y) };
-    })
-    .sort((a, b) => a.d - b.d)[0];
-  if (nearest) return nearest;
-  for (const r of [3, 8]) {
-    const ids = new Set(map.queryRenderedFeatures(around(r), { layers: selectedLine ? [...selectedHitLayers, ...railHitLayers] : railHitLayers }).map((f) => f.properties.id as string));
-    if (ids.size) return { lines: [...ids].map((id) => lines.get(id)!) };
-  }
-  return null;
+  const find = (r: number, layers: string[]) => map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]] as [PointLike, PointLike], { layers });
+  const stationIn = (r: number, layers: string[]): Hit => {
+    const nearest = find(r, layers)
+      .map((f) => {
+        const p = map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
+        return { station: f.properties.station as number, d: Math.hypot(p.x - x, p.y - y) };
+      })
+      .sort((a, b) => a.d - b.d)[0];
+    return nearest ? { station: nearest.station } : null;
+  };
+  const linesIn = (r: number, layers: string[]): Hit => {
+    const ids = new Set(find(r, layers).map((f) => f.properties.id as string));
+    return ids.size ? { lines: [...ids].map((id) => lines.get(id)!) } : null;
+  };
+  const placeIn = (r: number): Hit => {
+    const place = find(r, placeHitLayers)[0];
+    return place ? { area: areaById.get(place.properties.id as string)! } : null;
+  };
+  const rails = selectedLine ? [...selectedHitLayers, ...railHitLayers] : railHitLayers;
+  return stationIn(2, stationNameLayers)
+    // 路線を選んでいる間、路線の名前は消えている
+    ?? (selectedLine ? null : linesIn(2, ["line-names"]))
+    ?? stationIn(6, stationHitLayers)
+    ?? linesIn(3, rails)
+    ?? placeIn(2)
+    ?? stationIn(12, stationHitLayers)
+    ?? linesIn(8, rails);
+}
+/** 何もない地面を押したとき、そこがどの県・市・区かを示す。細かさは、そのとき見えている名前に合わせる */
+async function openGround(at: [number, number]) {
+  const pick = ++picks;
+  const zoom = map.getZoom();
+  const area = (zoom >= 11 && (await areaAt(areas, "ward", at))) || (await areaAt(areas, zoom >= 9 ? "city" : "pref", at));
+  if (pick !== picks) return;
+  if (area && area.id !== selectedArea) openArea(area, { move: false });
+  else close(); // 海か、選んである所をもう一度押した
 }
 map.on("click", (e) => {
   const hit = hitAt(e.point);
-  if (!hit) close();
-  else if ("station" in hit) openStation(hit.station);
+  if (!hit) {
+    // 路線や駅を選んでいるときは、まず選ぶのをやめる
+    if (!card.hidden && !selectedArea) close();
+    else openGround([e.lngLat.lng, e.lngLat.lat]).catch(console.error);
+  } else if ("station" in hit) openStation(hit.station);
+  else if ("area" in hit) openArea(hit.area, { move: true });
   else if (hit.lines.length === 1) openLine(hit.lines[0]);
   else {
+    picks++;
     highlight(null);
     mark(null);
+    outline(null);
     chooseCard(card, hit.lines, actions);
   }
 });

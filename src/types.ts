@@ -24,3 +24,16 @@ export interface Station {
   /** 通っている路線の id */
   lines: string[];
 }
+
+/** 都道府県・市(東京23区・町・村を含む)・政令市の区。形は public/areas/<id>.json */
+export interface Area {
+  id: string;
+  name: string;
+  kind: "pref" | "city" | "ward";
+  /** 属する県や市の名前。都道府県は空 */
+  within: string;
+  /** いちばん大きなかたまりの範囲。離島まで入れると引きすぎるので、移動先にはこちらを使う */
+  main: [number, number, number, number];
+  /** 離島もふくむ範囲 */
+  box: [number, number, number, number];
+}

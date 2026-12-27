@@ -1,7 +1,8 @@
 /** 生成データの抜け・食い違いを見つける。npm run check / npm run build で走る */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { buildEntries, searchEntries } from "../src/search-match";
-import type { Line, Station } from "../src/types";
+import { contains, decodeShape } from "../src/area-shape";
+import type { Area, Line, Station } from "../src/types";
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const lines: Line[] = json("public/data/lines.json");
@@ -72,6 +73,22 @@ for (const id of ["3/7/3", "4/14/6", "10/909/403"]) expect(existsSync(`public/ti
 const tileNames = tiles.filter((id) => id.startsWith("10/")).map((id) => readFileSync(`public/tiles/${id}.pbf`));
 for (const name of ["東京都", "千代田区", "横浜市", "鶴見区", "当別町", "那覇市"]) expect(tileNames.some((t) => t.includes(name)), `地名: ${name}がない`);
 expect(!tileNames.some((t) => t.includes("所属未定地")), "地名: 所属未定地が名前として入っている");
+
+// 県・市・区の形: 一覧と合っているか、押した場所から正しい所が選ばれるか
+const areas: Area[] = json("public/data/areas.json");
+expect(readdirSync("public/areas").length === areas.length && new Set(areas.map((a) => a.id)).size === areas.length, "県・市・区の一覧と形のファイルの数が合わない");
+for (const [kind, count] of [["pref", 47], ["city", 1700], ["ward", 170]] as const) expect(areas.filter((a) => a.kind === kind).length >= count, `${kind}: 範囲が少なすぎる`);
+for (const [kind, name, within, station, pref] of [["pref", "東京都", "", "東京", "東京都"], ["city", "千代田区", "東京都", "東京", "東京都"], ["city", "横浜市", "神奈川県", "鶴見", "神奈川県"], ["ward", "鶴見区", "神奈川県 横浜市", "鶴見", "神奈川県"], ["city", "那覇市", "沖縄県", "県庁前", "沖縄県"]]) {
+  const area = areas.find((a) => a.kind === kind && a.name === name && a.within === within);
+  const at = stations.find((s) => s.name === station && s.pref === pref)?.at;
+  expect(area && at && contains(decodeShape(json(`public/areas/${area.id}.json`)), at), `${name}: ${station}駅が範囲に入っていない`);
+}
+for (const [i, t] of tileNames.entries()) for (const [id] of t.toString("latin1").matchAll(/(?:pref|city|ward)-\d+/g)) expect(existsSync(`public/areas/${id}.json`), `境界のタイル ${i}: ${id} の形がない`);
+
+// 丸ゴシックに入っていない字があると、そこだけ違う書体になる。「麴」(麴町駅)は元の書体になく、端末の書体で出す
+const fontChars = new Set<string>(json("src/generated/font-chars.json"));
+const missing = [...new Set([...lines, ...stations, ...areas].map((x) => x.name).join(""))].filter((c) => c !== "麴" && !fontChars.has(c));
+expect(!missing.length, `書体に入っていない字: ${missing.join("")}(npm run data:font で作り直す)`);
 
 // 検索: 代表的な入力で、期待する候補が先頭に来るか
 const entries = buildEntries(lines, stations);

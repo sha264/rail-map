@@ -6,12 +6,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "data": "tsx scripts/build-land.ts && tsx scripts/build-rail.ts",
-    "data:rail": "tsx scripts/build-rail.ts",
+    "data": "tsx scripts/build-land.ts && tsx scripts/build-rail.ts && tsx scripts/build-font.ts",
+    "data:rail": "tsx scripts/build-rail.ts && tsx scripts/build-font.ts",
     "check": "tsc --noEmit && tsx scripts/check-data.ts",
     "build": "npm run check && vite build",
     "preview": "vite preview",
-    "perf": "vite build && tsx scripts/perf.ts"
+    "perf": "vite build && tsx scripts/perf.ts",
+    "data:font": "tsx scripts/build-font.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.23.1"
@@ -20,6 +21,7 @@
     "@types/node": "^26.6.12",
     "geojson-vt": "^5.0.4",
     "mapshaper": "^0.8.35",
+    "subset-font": "^2.10.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
