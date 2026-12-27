@@ -31,7 +31,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-駅の構内図(indoor/ の中): © OpenStreetMap contributors
+駅の構内図(indoor/ の中)と、高速道路・国道(roads/ の中): © OpenStreetMap contributors
 OpenStreetMap のデータを加工して作成。Open Database License (ODbL) 1.0 で利用でき、加工後のデータも同じ条件で提供します。
 https://www.openstreetmap.org/copyright
 https://opendatacommons.org/licenses/odbl/1-0/

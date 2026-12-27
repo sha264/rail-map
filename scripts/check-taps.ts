@@ -1,5 +1,5 @@
 /**
- * スマホ相当の画面で実際に動かし、押したものが正しく選ばれるかを確かめる。 npm run check:taps(Chrome が必要、約20秒)
+ * スマホ相当の画面で実際に動かし、押したものが正しく選ばれるかを確かめる。 npm run check:taps(Chrome が必要、約1分)
  * 画面なしの Chrome を別に立ち上げるので、開いているブラウザには影響しない。
  */
 import { spawn } from "node:child_process";
@@ -94,8 +94,71 @@ try {
   expect((await run("return map.queryRenderedFeatures({layers:['in-platform']}).length")) > 0, "新宿の1Fにホームが出ない");
   await run("document.querySelector('.card-close').click()");
   expect(await run("return document.querySelector('#floors').hidden && map.getLayoutProperty('rail','visibility')==='visible'"), "構内図を閉じても元の地図に戻らない");
+  // 4つのまとまりの16通り: 出しているものだけが描かれ、押せる。下地の陸はいつも残る
+  await run("document.querySelector('.card-close')?.click()");
+  const combos = JSON.parse(await run(`
+    const all = ['place', 'rail', 'expressway', 'national'], wrong = [];
+    const own = Object.fromEntries(all.map((g) => [g, map.getStyle().layers.filter((l) => l.metadata?.group === g).map((l) => l.id)]));
+    const free = map.getStyle().layers.filter((l) => !l.metadata?.group && !l.id.startsWith('in-')).map((l) => l.id).join();
+    if (free !== 'sea,land,lake') wrong.push('まとまりに入っていない層がある: ' + free);
+    for (let n = 0; n < 16; n++) {
+      const on = all.filter((_, i) => n & (1 << i));
+      for (const g of all) layers.set(g, on.includes(g));
+      for (const zoom of [6.5, 9.5, 12]) {
+        map.jumpTo({ center: [139.72, 35.66], zoom }); await new Promise((r) => map.once('idle', r));
+        const name = (on.join('+') || 'なし') + ' 拡大率' + zoom + ': ';
+        for (const g of all) {
+          const count = map.queryRenderedFeatures({ layers: own[g] }).length;
+          if ((count > 0) !== on.includes(g)) wrong.push(name + g + ' が ' + count + '個');
+        }
+        if (!map.queryRenderedFeatures({ layers: ['land'] }).length) wrong.push(name + '陸がない');
+        for (let y = 90; y < 800; y += 23) for (let x = 15; x < 330; x += 23) {
+          const hit = hitAt({ x, y });
+          const groups = !hit ? [] : 'area' in hit ? ['place'] : 'station' in hit ? ['rail'] : [...hit.lines.map(() => 'rail'), ...hit.roads.map((r) => r.kind)];
+          if (groups.some((g) => !on.includes(g))) wrong.push(name + '消したものが押せる ' + groups);
+        }
+      }
+    }
+    return JSON.stringify([...new Set(wrong)]);`)) as string[];
+  errors.push(...combos);
+
+  // 切り替え画面: 押すと変わり、Esc で閉じ、次に開いたときも覚えている
+  const only = (...groups: string[]) => run(`for (const g of ['place','rail','expressway','national']) layers.set(g, ${JSON.stringify(groups)}.includes(g))`);
+  const states = () => run("return [...document.querySelectorAll('#layer-panel [role=switch]')].map(b=>b.ariaChecked).join()");
+  await only("place", "rail");
+  await run("document.querySelector('#layers').click(); document.querySelectorAll('#layer-panel button')[2].click()");
+  expect((await states()) === "true,true,true,false", "切り替え画面で高速道路を出せない");
+  await run("dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  expect(await run("return document.querySelector('#layer-panel').hidden && document.activeElement.id==='layers'"), "Esc で切り替え画面が閉じない");
+  await send("Page.reload");
+  await sleep(500);
+  for (let i = 0; i < 40 && !(await run("return !!window.hitAt")); i++) await sleep(250);
+  expect((await states()) === "true,true,true,false", "開き直すと、選んだ状態を忘れている");
+
+  // 検索で選んだら、消してあったまとまりを出す。消したら、選ぶのをやめる
+  await only();
+  const search = (text: string) => run(`const i=document.querySelector('#search');i.focus();i.value='${text}';i.dispatchEvent(new Event('input'));for(let n=0;n<40&&!document.querySelector('#search-option-0');n++)await new Promise(r=>setTimeout(r,100));await loadRoads();await new Promise(r=>setTimeout(r));document.querySelector('#search-option-0').click()`);
+  for (const [text, group, title] of [["山手線", "rail", "山手線"], ["新宿", "rail", "新宿"], ["圏央道", "expressway", "首都圏中央連絡自動車道"], ["国道16号", "national", "国道16号"]]) {
+    await only();
+    await search(text);
+    const opened = await card();
+    expect(opened.includes(title) && (await run(`return layers.isOn('${group}')`)), `「${text}」を検索で選んでも、${group} が出ない`);
+    if (group !== "rail") expect(opened.includes("OpenStreetMap"), `${text}のカードに出典がない`);
+    await run(`layers.set('${group}', false)`);
+    expect((await card()) === "", `${group} を消しても、${text}のカードが残る`);
+  }
+
+  // 構内図を開いて閉じても、消してあるものは消えたまま
+  await only("rail");
+  await station("新宿");
+  await run("document.querySelector('.card-indoor').click()");
+  await sleep(2500);
+  expect((await run("return map.getLayoutProperty('rail','visibility')")) === "none", "構内図の間も路線が出ている");
+  await run("document.querySelector('.card-close').click()");
+  expect(await run("return map.getLayoutProperty('rail','visibility')==='visible' && map.getLayoutProperty('expressway','visibility')==='none' && map.getLayoutProperty('place-city','visibility')==='none'"), "構内図を閉じると、消してあったものまで出る");
+
   ws.close();
-  if (!errors.length) console.log(`操作の確認OK: 名前 ${taps.all}か所 / 住所 / 構内図`);
+  if (!errors.length) console.log(`操作の確認OK: 名前 ${taps.all}か所 / 住所 / 構内図 / 出し入れ16通り / 検索`);
 } finally {
   const closed = new Promise((r) => chrome.on("exit", r));
   chrome.kill();

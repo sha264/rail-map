@@ -1,6 +1,6 @@
-import type { Line, Station } from "./types";
+import type { Line, Road, Station } from "./types";
 
-export type Entry = { kind: "line"; index: number; name: string; weight: number; words: string[] } | { kind: "station"; index: number; name: string; weight: number; words: string[] };
+export interface Entry { kind: "line" | "station" | "road"; index: number; name: string; weight: number; words: string[] }
 
 /** 全角半角、ひらがなカタカナ、ヶとケ、空白の違いを無視する */
 export const fold = (s: string) =>
@@ -19,6 +19,12 @@ export function buildEntries(lines: Line[], stations: Station[]): Entry[] {
     ...stations.map((s, index): Entry => ({ kind: "station", index, name: s.name, weight: s.lines.length, words: [s.name, s.kana, `${s.name}駅`].map(fold) })),
   ];
 }
+
+/** 国道は「1号」「R1」でも、高速道路は「E1」「中央道」「首都高」でも探せるようにする */
+export const roadEntries = (roads: Road[]): Entry[] => roads.map((r, index) => ({
+  kind: "road", index, name: r.name, weight: 2 + r.symbols.length / 10,
+  words: [r.name, ...r.words, ...r.symbols, ...(r.kind === "national" ? [`${r.symbols[0]}号線`, `R${r.symbols[0]}`, `${r.name}線`] : [r.name.replace("自動車道", "道"), r.name.replace("首都高速", "首都高")])].map(fold),
+}));
 
 export function searchEntries(entries: Entry[], input: string, limit = 12): Entry[] {
   const q = fold(input);

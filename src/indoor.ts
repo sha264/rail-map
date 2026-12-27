@@ -1,5 +1,6 @@
 import type { FilterSpecification, GeoJSONSource, LayerSpecification, Map as RailMap } from "maplibre-gl";
 import { el } from "./dom";
+import type { Layers } from "./layers";
 import { boldFont, indoorUrl, meters } from "./style";
 import { theme } from "./theme";
 import type { Indoor } from "./types";
@@ -19,7 +20,7 @@ const text = (id: string, kinds: string[], size: number, color: string, minzoom:
   paint: { "text-color": color, "text-halo-color": theme.halo, "text-halo-width": 1.6 },
 });
 /** 下から順に。あとの文字ほど、ぶつかったとき優先される */
-const layers: LayerSpecification[] = [
+const indoorLayers: LayerSpecification[] = [
   line("track", "#b3b8bd", 0.6),
   ...fill("floor", ["floor"], "#ffffff", "#c6cabf"),
   line("path", "#ffffff", 4),
@@ -41,8 +42,6 @@ const layers: LayerSpecification[] = [
   text("gate", ["gate"], 14, "#0f7a45", 14),
 ];
 export const indoorNameLayers = ["in-room-name", "in-spot", "in-exit", "in-platform-name", "in-gate"];
-/** 構内図を見ている間は隠す、ふだんの駅と路線の表示 */
-const HIDDEN = ["rail", "bullet-under", "bullet-dash-under", "stations", "names", "line-names", "muni", "place-city", "place-ward"];
 
 const files = new Map<string, Promise<Indoor>>();
 export function loadIndoor(id: string) {
@@ -59,7 +58,7 @@ export function loadIndoor(id: string) {
 }
 
 /** 駅の構内図。階を選ぶボタンと、その階の図 */
-export function setupIndoor(map: RailMap) {
+export function setupIndoor(map: RailMap, layers: Layers) {
   const picker = document.querySelector<HTMLElement>("#floors")!;
   let opened = false;
   function show(plan: Indoor, level: number) {
@@ -71,10 +70,10 @@ export function setupIndoor(map: RailMap) {
     open(plan: Indoor) {
       if (!map.getSource("indoor")) {
         map.addSource("indoor", { type: "geojson", data: { type: "FeatureCollection", features: [] }, maxzoom: 20, tolerance: 0.1, attribution: "© OpenStreetMap contributors" });
-        for (const layer of layers) map.addLayer(layer, "picked");
+        for (const layer of indoorLayers) map.addLayer(layer, "picked");
       }
       opened = true;
-      for (const layer of HIDDEN) map.setLayoutProperty(layer, "visibility", "none");
+      layers.cover(true); // ふだんの地図は隠す
       picker.replaceChildren(...plan.floors.map(({ level, label }) => {
         const button = el("button", "", label);
         button.type = "button";
@@ -89,7 +88,7 @@ export function setupIndoor(map: RailMap) {
       opened = false;
       picker.hidden = true;
       map.getSource<GeoJSONSource>("indoor")!.setData({ type: "FeatureCollection", features: [] });
-      for (const layer of HIDDEN) map.setLayoutProperty(layer, "visibility", "visible");
+      layers.cover(false);
     },
   };
 }

@@ -10,6 +10,13 @@ export const theme = {
   place: "#9ea598",
   /** 選んだ県・市・区。路線の色と紛れないよう、色味のない明るい面と濃いふちにする */
   area: "#fffdf2",
+  /** 高速道路の緑と国道の青(案内標識の色)。どちらも、濃いふちと明るい中の2色で管のように描き、塗りつぶした線の鉄道と見分ける */
+  expressway: "#1d7a55",
+  expresswayFill: "#bfe6cf",
+  national: "#3565a8",
+  /** 引いた地図の国道。細い線しか描けないので、青い鉄道と紛れないよう淡くする */
+  nationalFar: "#86a5cf",
+  nationalFill: "#dbe8fa",
   text: "#2b3440",
   halo: "rgba(255,255,255,0.92)",
 };

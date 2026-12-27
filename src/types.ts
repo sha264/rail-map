@@ -57,7 +57,7 @@ export interface Road {
   id: string;
   kind: "expressway" | "national";
   name: string;
-  /** 読み。検索に使う */
+  /** 読み・略称・区間の名前。検索に使う */
   words: string[];
   /** 「E1」「C2」、国道は番号。番号のない高速道路は空 */
   symbols: string[];

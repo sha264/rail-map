@@ -3,13 +3,17 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import { areaAt, shapeOf } from "./areas";
-import { areaCard, chooseCard, indoorCard, lineCard, stationCard } from "./card";
+import { areaCard, chooseCard, indoorCard, lineCard, roadCard, stationCard } from "./card";
 import tileList from "./generated/tiles.json";
 import { indoorNameLayers, loadIndoor, setupIndoor } from "./indoor";
+import { setupLayerPanel } from "./layer-panel";
+import { setupLayers, type Group } from "./layers";
+import { loadRoadTile, loadRoads, roadData, setupRoadStatus } from "./roads";
 import { setupSearch } from "./search";
-import { dataUrl, lineSelection, mapStyle, placeColor, placeHitLayers, railHitLayers, selectedHitLayers, stationHitLayers, stationNameLayers, tileUrl } from "./style";
+import { dataUrl, mapStyle, placeColor, placeHitLayers, railHitLayers, roadHitLayers, roadNameLayers, selectedHitLayers, selection, stationHitLayers, stationNameLayers, tileUrl } from "./style";
+import { addShields } from "./shields";
 import { mapFonts } from "./theme";
-import type { Area, Line, Station } from "./types";
+import type { Area, Line, Road, Station } from "./types";
 
 setWorkerUrl(workerUrl);
 const tiles = new Set(tileList as string[]);
@@ -25,6 +29,7 @@ addProtocol("page", async ({ url }, { signal }) => {
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   return { data: await res.json() };
 });
+addProtocol("road", loadRoadTile);
 
 const load = <T>(name: string) => fetch(dataUrl(name)).then((r) => r.json() as Promise<T>);
 const loading = Promise.all([load<Line[]>("lines.json"), load<Station[]>("stations.json"), load<Area[]>("areas.json")]);
@@ -34,9 +39,10 @@ const card = document.querySelector<HTMLElement>("#card")!;
 /** 北海道から九州まで。沖縄はその左下に続く */
 const JAPAN: LngLatBoundsLike = [[128.4, 30.6], [146, 45.7]];
 
+const layers = setupLayers(mapStyle);
 const map = new RailMap({
   container,
-  style: mapStyle,
+  style: layers.style,
   bounds: JAPAN,
   maxBounds: [[112, 16], [164, 52]],
   minZoom: 3.5,
@@ -75,18 +81,22 @@ on("zoom-out", () => map.easeTo({ zoom: map.getZoom() - 1, duration: 350 }));
 /** 画面の下をふさいでいるカードの高さ。隅にあるだけなら 0 */
 const coveredHeight = () => (!card.hidden && card.offsetWidth > container.clientWidth * 0.6 ? card.offsetHeight + 16 : 0);
 
-const ready = new Promise<void>((done) => map.once("style.load", () => done()));
+const ready = new Promise<void>((done) => map.once("style.load", () => { addShields(map); layers.attach(map); done(); }));
 const [[lineList, stations, areas]] = await Promise.all([loading, ready]);
 const lines = new Map(lineList.map((l) => [l.id, l]));
 const areaById = new Map(areas.map((a) => [a.id, a]));
 const data = { lines, stations, areas: areaById };
 
-const indoor = setupIndoor(map);
+const indoor = setupIndoor(map, layers);
+setupRoadStatus(layers);
+const panel = setupLayerPanel(layers);
 let selectedLine: string | null = null;
-function highlight(id: string | null) {
-  if (id === selectedLine) return;
-  selectedLine = id;
-  const { filters, paints } = lineSelection(id);
+let selectedRoad: string | null = null;
+/** 路線か道路を1本だけ目立たせる。何も渡さなければ元に戻す */
+function highlight({ line = null, road = null }: { line?: string | null; road?: string | null } = {}) {
+  if (line === selectedLine && road === selectedRoad) return;
+  [selectedLine, selectedRoad] = [line, road];
+  const { filters, paints } = selection({ line, road });
   for (const [layer, filter] of Object.entries(filters)) map.setFilter(layer, filter);
   for (const [layer, name, value] of paints) map.setPaintProperty(layer, name as never, value as never);
 }
@@ -111,11 +121,20 @@ async function outline(area: Area | null) {
   if (id === selectedArea) source.setData({ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates } });
 }
 
+/** 開いているカードの中身が、どのまとまりのものか。それを地図から消したら、選んでいるのもやめる */
+let shownGroups: Group[] = [];
+layers.onChange((group, on) => { if (!on && shownGroups.includes(group)) close(); });
+/** これから見せるもののまとまりを、消してあったら出す */
+function reveal(...groups: Group[]) {
+  shownGroups = groups;
+  for (const group of groups) layers.set(group, true);
+}
 /** 何かを選ぶたびに増える番号。あとから届いた古い結果を捨てるのに使う */
 let picks = 0;
 const actions = {
   onClose: close,
   onLine: (line: Line) => openLine(line),
+  onRoad: (road: Road) => openRoad(road),
   onStation: (index: number) => openStation(index, { fly: true }),
   onArea: (area: Area) => openArea(area, { move: true }),
   onIndoor: (station: Station) => openIndoor(station).catch(console.error),
@@ -124,7 +143,8 @@ const actions = {
 function clear({ keepLine = false } = {}) {
   picks++;
   indoor.close();
-  if (!keepLine) highlight(null);
+  shownGroups = [];
+  if (!keepLine) highlight();
   mark(null);
   outline(null);
 }
@@ -139,13 +159,22 @@ function fit([west, south, east, north]: Line["bounds"], maxZoom = 14, right = 3
 }
 function openLine(line: Line) {
   clear({ keepLine: true });
-  highlight(line.id);
+  reveal("rail");
+  highlight({ line: line.id });
   lineCard(card, line, data, actions);
   fit(line.bounds);
+}
+function openRoad(road: Road) {
+  clear({ keepLine: true });
+  reveal(road.kind);
+  highlight({ road: road.id });
+  roadCard(card, road, roadData()!.date, actions);
+  fit(road.bounds);
 }
 /** 名前を押したときは全体が見える所へ動かす。地面を押したときは、見ている場所のまま目立たせる */
 function openArea(area: Area, { move }: { move: boolean }) {
   clear();
+  reveal("place");
   outline(area).catch(console.error);
   areaCard(card, area, data, actions);
   if (move) fit(area.main);
@@ -154,6 +183,7 @@ function openStation(index: number, { fly = false } = {}) {
   const station = stations[index];
   // 選んだ路線の駅なら、その路線を目立たせたままにする
   clear({ keepLine: selectedLine !== null && station.lines.includes(selectedLine) });
+  reveal("rail");
   mark(station);
   stationCard(card, station, data, actions);
   const view = { center: station.at, padding: { bottom: coveredHeight() } };
@@ -166,16 +196,21 @@ async function openIndoor(station: Station) {
   const plan = await loadIndoor(station.indoor!);
   if (pick !== picks) return; // 読み込みを待つ間に、別のものが選ばれた
   clear();
+  reveal("rail");
   indoor.open(plan);
   indoorCard(card, station, plan, actions);
   fit(plan.view, 18, 84); // 右は階のボタンの分をあける;
 }
 
-setupSearch(lineList, stations, areaById, (entry) => (entry.kind === "line" ? openLine(lineList[entry.index]) : openStation(entry.index, { fly: true })));
+setupSearch(lineList, stations, areaById, (entry) => {
+  if (entry.kind === "line") openLine(lineList[entry.index]);
+  else if (entry.kind === "road") openRoad(roadData()!.list[entry.index]);
+  else openStation(entry.index, { fly: true });
+});
 on("home", () => { close(); map.fitBounds(JAPAN, { duration: 900 }); });
 
-type Hit = { station: number } | { lines: Line[] } | { area: Area } | null;
-/** 指先にあるものを探す。文字の上では、路線や駅の点が横切っていても必ず文字が勝つ。文字がなければ近くの駅、路線の順 */
+type Hit = { station: number } | { lines: Line[]; roads: Road[] } | { area: Area } | null;
+/** 指先にあるものを探す。文字の上では、路線や駅の点が横切っていても必ず文字が勝つ。文字がなければ近くの駅、路線と道路の順。消してあるものは queryRenderedFeatures に出てこない */
 function hitAt({ x, y }: { x: number; y: number }): Hit {
   const find = (r: number, layers: string[]) => map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]] as [PointLike, PointLike], { layers });
   const stationIn = (r: number, layers: string[]): Hit => {
@@ -188,22 +223,24 @@ function hitAt({ x, y }: { x: number; y: number }): Hit {
     return nearest ? { station: nearest.station } : null;
   };
   const linesIn = (r: number, layers: string[]): Hit => {
-    const ids = new Set(find(r, layers).map((f) => f.properties.id as string));
-    return ids.size ? { lines: [...ids].map((id) => lines.get(id)!) } : null;
+    const found = new Map(find(r, layers).map((f) => [f.properties.id as string, f.source]));
+    const ids = (road: boolean) => [...found].flatMap(([id, source]) => ((source !== "rail") === road ? [id] : []));
+    return found.size ? { lines: ids(false).map((id) => lines.get(id)!), roads: ids(true).map((id) => roadData()!.byId.get(id)!) } : null;
   };
   const placeIn = (r: number): Hit => {
     const place = find(r, placeHitLayers)[0];
     return place ? { area: areaById.get(place.properties.id as string)! } : null;
   };
-  const rails = selectedLine ? [...selectedHitLayers, ...railHitLayers] : railHitLayers;
+  const ways = [...selectedHitLayers, ...railHitLayers, ...roadHitLayers];
   return stationIn(2, stationNameLayers)
-    // 路線を選んでいる間、路線の名前は消えている
-    ?? (selectedLine ? null : linesIn(2, ["line-names"]))
+    // 路線か道路を選んでいる間、路線の名前は消えている
+    ?? (selectedLine || selectedRoad ? null : linesIn(2, ["line-names"]))
     ?? placeIn(4)
+    ?? linesIn(2, roadNameLayers)
     ?? stationIn(6, stationHitLayers)
-    ?? linesIn(3, rails)
+    ?? linesIn(3, ways)
     ?? stationIn(12, stationHitLayers)
-    ?? linesIn(8, rails);
+    ?? linesIn(8, ways);
 }
 /** 何もない地面を押したとき、そこがどの県・市・区かを示す。細かさは、そのとき見えている名前に合わせる */
 async function openGround(at: [number, number]) {
@@ -215,6 +252,7 @@ async function openGround(at: [number, number]) {
   else close(); // 海か、選んである所をもう一度押した
 }
 map.on("click", (e) => {
+  if (panel.dismissed) return;
   if (indoor.opened) {
     const { x, y } = e.point;
     const name = map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: indoorNameLayers })[0];
@@ -224,19 +262,20 @@ map.on("click", (e) => {
   const hit = hitAt(e.point);
   if (!hit) {
     // 路線や駅を選んでいるときは、まず選ぶのをやめる
-    if (!card.hidden && !selectedArea) close();
+    if ((!card.hidden && !selectedArea) || !layers.isOn("place")) close();
     else openGround([e.lngLat.lng, e.lngLat.lat]).catch(console.error);
   } else if ("station" in hit) openStation(hit.station);
   else if ("area" in hit) openArea(hit.area, { move: true });
-  else if (hit.lines.length === 1) openLine(hit.lines[0]);
+  else if (hit.lines.length + hit.roads.length === 1) hit.lines[0] ? openLine(hit.lines[0]) : openRoad(hit.roads[0]);
   else {
     clear();
-    chooseCard(card, hit.lines, actions);
+    reveal(...new Set<Group>([...(hit.lines.length ? ["rail" as const] : []), ...hit.roads.map((r) => r.kind)]));
+    chooseCard(card, hit.lines, hit.roads, roadData()?.date ?? "", actions);
   }
 });
 if (matchMedia("(hover: hover)").matches) {
   map.on("mousemove", (e) => { if (!map.isMoving() && !indoor.opened) map.getCanvas().style.cursor = hitAt(e.point) ? "pointer" : ""; });
 }
-addEventListener("keydown", (e) => e.key === "Escape" && close());
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.close()) close(); });
 
-if (import.meta.env.DEV) Object.assign(window, { map, hitAt, openStation, stations });
+if (import.meta.env.DEV) Object.assign(window, { map, hitAt, layers, loadRoads, openRoad, openStation, stations });

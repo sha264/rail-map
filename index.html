@@ -14,15 +14,18 @@
     <main id="map" aria-label="日本の鉄道路線図"></main>
     <search class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-      <input id="search" type="text" role="combobox" aria-label="駅や路線を検索" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" placeholder="駅や路線を検索" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+      <input id="search" type="text" role="combobox" aria-label="駅・路線・道路を検索" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" placeholder="駅・路線・道路を検索" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
       <button type="button" id="search-clear" aria-label="入力を消す" hidden>×</button>
       <ul id="search-results" role="listbox" aria-label="検索の候補" hidden></ul>
     </search>
+    <div id="status" class="status" role="status"></div>
     <div class="controls">
       <button type="button" id="zoom-in" aria-label="拡大"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
       <button type="button" id="zoom-out" aria-label="縮小"><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></button>
       <button type="button" id="home" aria-label="日本全体に戻す"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9" /></svg></button>
+      <button type="button" id="layers" aria-label="地図に出すもの" aria-expanded="false" aria-controls="layer-panel"><svg viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" /></svg></button>
     </div>
+    <div id="layer-panel" class="layer-panel" role="group" aria-label="地図に出すもの" hidden></div>
     <div id="floors" class="floors" role="group" aria-label="階を選ぶ" hidden></div>
     <section id="card" class="card" aria-live="polite" hidden></section>
     <script type="module" src="/src/main.ts"></script>

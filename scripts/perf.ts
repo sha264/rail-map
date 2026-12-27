@@ -1,6 +1,7 @@
 /**
  * スマホ相当の条件で動きの滑らかさを測る。 npm run perf [-- 比べたいビルドのフォルダ ...]
  * WEAK_GPU=1 を付けると描画チップを使わず、塗る量の多さがコマの長さに表れる。
+ * ROADS=1 を付けると、高速道路と国道も出して測る。
  * Chrome を画面なしで動かし、処理速度を1/4、画素を3倍にして、指の操作を再現する。
  */
 import { spawn } from "node:child_process";
@@ -88,6 +89,7 @@ async function measure(outDir: string) {
       results[name] = `処理 ${Math.round(used)}ms / 引っかかり(50ms超)の合計 ${Math.round(f.long)}ms / 平均のコマ ${(f.frames.reduce((a: number, b: number) => a + b, 0) / f.frames.length).toFixed(1)}ms / 最長 ${Math.round(Math.max(...f.frames))}ms / 34ms超 ${over}回 / 1コマの三角形 ${Math.round(f.triangles / 1000)}千・描画命令 ${Math.round(f.draws)} / 描画プログラムの準備 ${f.programs}個 ${Math.round(f.compile)}ms`;
     };
 
+    if (process.env.ROADS) await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("rail-map:layers", '{"expressway":true,"national":true}')` });
     await send("Page.enable");
     await send("Page.navigate", { url: `http://localhost:${port}/` });
     await sleep(5000);

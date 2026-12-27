@@ -1,8 +1,8 @@
 /** 生成データの抜け・食い違いを見つける。npm run check / npm run build で走る */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { buildEntries, searchEntries } from "../src/search-match";
+import { buildEntries, roadEntries, searchEntries } from "../src/search-match";
 import { contains, decodeShape } from "../src/area-shape";
-import type { Area, Indoor, Line, Station } from "../src/types";
+import type { Area, Indoor, Line, Roads, Station } from "../src/types";
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const lines: Line[] = json("public/data/lines.json");
@@ -96,15 +96,27 @@ expect(plans.size > 0 && plans.size === withPlan.size && [...withPlan].every((id
 const plan = (id: string, floor: string) => plans.get(id)?.floors.find((f) => f.label === floor)?.data.features.map((f) => f.properties!.text) ?? [];
 for (const [id, floor, name] of [["shinjuku", "B1F", "西改札"], ["shinjuku", "B1F", "東改札"], ["shinjuku", "2F", "南口改札"], ["shinjuku", "1F", "15・16番線"], ["kabe", "2F", "改札"], ["kabe", "1F", "3番線"]]) expect(plan(id, floor).includes(name), `構内図 ${id} ${floor}: ${name}がない`);
 
+// 高速道路・国道
+const { roads, tiles: roadTiles }: Roads = json("public/roads/roads.json");
+const nationals = roads.filter((r) => r.kind === "national"), expressways = roads.filter((r) => r.kind === "expressway");
+expect(nationals.length === 459 && expressways.length > 330, `道路の数がおかしい(国道 ${nationals.length} / 高速道路 ${expressways.length})`);
+expect(new Set(roads.map((r) => r.id)).size === roads.length, "道路の番号が重複している");
+for (const [name, no] of [["東名高速道路", "E1"], ["新東名高速道路", "E1A"], ["東北自動車道", "E4"], ["首都圏中央連絡自動車道", "C4"], ["東京湾アクアライン", "CA"], ["瀬戸中央自動車道", "E30"], ["首都高速都心環状線", "C1"], ["国道1号", "1"], ["国道507号", "507"]]) expect(roads.some((r) => r.name === name && r.symbols.includes(no)), `道路: ${name}(${no})がない`);
+for (const kind of ["expressway", "national"] as const) {
+  const count = readdirSync(`public/roads/${kind}`, { recursive: true }).filter((f) => String(f).endsWith(".pbf")).length;
+  expect(count === roadTiles[kind].length && roadTiles[kind].every((id) => existsSync(`public/roads/${kind}/${id}.pbf`)), `${kind}: タイルが ${count}枚、一覧が ${roadTiles[kind].length}枚で、合わない`);
+}
+
 // 丸ゴシックに入っていない字があると、そこだけ違う書体になる。「麴」(麴町駅)は元の書体になく、端末の書体で出す
 const fontChars = new Set<string>(json("src/generated/font-chars.json"));
-const missing = [...new Set([...[...lines, ...stations, ...areas].map((x) => x.name), ...[...plans.values()].flatMap((p) => p.floors.flatMap((f) => f.data.features.map((x) => x.properties!.text ?? "")))].join(""))].filter((c) => c !== "麴" && !fontChars.has(c));
+const missing = [...new Set([...[...lines, ...stations, ...areas, ...roads].map((x) => x.name), ...roads.flatMap((r) => [...r.words, r.from ?? "", r.to ?? ""]), ...[...plans.values()].flatMap((p) => p.floors.flatMap((f) => f.data.features.map((x) => x.properties!.text ?? "")))].join(""))].filter((c) => c !== "麴" && !fontChars.has(c));
 expect(!missing.length, `書体に入っていない字: ${missing.join("")}(npm run data:font で作り直す)`);
 
 // 検索: 代表的な入力で、期待する候補が先頭に来るか
-const entries = buildEntries(lines, stations);
+const entries = [...buildEntries(lines, stations), ...roadEntries(roads)];
 for (const [input, expected] of [
   ["東京", "東京"], ["しんじゅく", "新宿"], ["梅田", "梅田"], ["やまのてせん", "山手線"], ["東横", "東急東横線"], ["四ツ谷", "四ツ谷"], ["市ヶ谷", "市ケ谷"], ["銀座線", "東京メトロ銀座線"], ["博多駅", "博多"],
+  ["国道16号", "国道16号"], ["r246", "国道246号"], ["圏央道", "首都圏中央連絡自動車道"], ["中央道", "中央自動車道"], ["E1A", "新東名高速道路"], ["首都高速湾岸", "首都高速湾岸線"], ["宮古田老道路", "三陸沿岸道路"],
 ]) {
   const first = searchEntries(entries, input)[0]?.name;
   expect(first === expected, `検索「${input}」: 先頭が ${first ?? "なし"}(期待は ${expected})`);
@@ -114,4 +126,4 @@ if (errors.length) {
   console.error(errors.slice(0, 60).map((e) => `- ${e}`).join("\n") + `\n計 ${errors.length}件`);
   process.exit(1);
 }
-console.log(`データ確認OK: 路線 ${lines.length} / 駅 ${stations.length} / 境界タイル ${tiles.length}`);
+console.log(`データ確認OK: 路線 ${lines.length} / 駅 ${stations.length} / 境界タイル ${tiles.length} / 高速道路 ${expressways.length} / 国道 ${nationals.length}`);

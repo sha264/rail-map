@@ -8,7 +8,9 @@ const range = (from: number, to: number) => String.fromCodePoint(...Array.from({
 const text = [
   ...["lines", "stations", "areas"].map((name) => read(`public/data/${name}.json`)),
   ...readdirSync("public/indoor").map((name) => read(`public/indoor/${name}`)),
-  ...["index.html", "src/card.ts", "src/search.ts", "src/style.ts", "src/indoor.ts"].map(read),
+  read("public/roads/roads.json"),
+  read("index.html"),
+  ...readdirSync("src").filter((name) => name.endsWith(".ts")).map((name) => read(`src/${name}`)),
   range(0x20, 0x7e), range(0x3041, 0x30ff), "　、。・〜「」()ー",
 ].join("");
 const chars = [...new Set(text)].filter((c) => c >= " ").sort().join("");

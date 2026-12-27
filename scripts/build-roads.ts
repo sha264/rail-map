@@ -159,6 +159,12 @@ for (const w of expressways) {
 }
 
 const kana = new Map(expressways.flatMap((w) => { const k = w.tags["name:ja-Hira"] ?? w.tags["name:ja_kana"]; return k && !k.startsWith("こくど") && !w.tags.name?.includes(";") ? [[named.get(w.id)?.name ?? "", k]] : []; }));
+/** 「圏央道」などの略称。検索に使う */
+const shorts = new Map<string, Set<string>>();
+for (const w of expressways) {
+  const name = named.get(w.id)?.name;
+  if (name) for (const short of tokens(w.tags.short_name)) if (short !== name) shorts.set(name, (shorts.get(name) ?? new Set()).add(short));
+}
 const roads: Road[] = [];
 const out = "public/roads";
 rmSync(out, { recursive: true, force: true });
@@ -176,7 +182,7 @@ for (const kind of ["expressway", "national"] as const) {
     if (kind === "expressway") {
       const { name } = own[0].properties;
       const numbers = [...new Set(own.flatMap((f) => f.properties.no.split(" ").filter(Boolean)))].sort((a, b) => a.localeCompare(b, "ja", { numeric: true }));
-      roads.push({ id, kind, name, words: kana.has(name) ? [kana.get(name)!] : [], symbols: numbers, bounds });
+      roads.push({ id, kind, name, words: [...(kana.has(name) ? [kana.get(name)!] : []), ...(shorts.get(name) ?? []), ...new Set(own.map((f) => f.properties.part).filter(Boolean))], symbols: numbers, bounds });
     } else {
       const no = Number(id.slice(1));
       const { from, to, kana: k } = ends.get(no) ?? {};
