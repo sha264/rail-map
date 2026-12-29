@@ -137,6 +137,8 @@ export const stationNameLayers = ["names", "names-on"];
 export const roadHitLayers = ["expressway-edge", "national-edge"];
 export const roadNameLayers = ["expressway-no", "expressway-names", "national-no", "expressway-no-on", "expressway-names-on", "national-no-on"];
 export const placeHitLayers = ["place-pref", "place-city", "place-ward"];
+/** 市区町村・政令市の区の境(灰色の線)が出始める拡大率。これより寄っていれば、地面を押したときもこの単位で選ぶ */
+export const muniZoom = 7;
 
 /** 選んだ県・市・区の名前だけを濃くする */
 export const placeColor = (id: string | null): ExpressionSpecification | string => (id ? ["case", ["==", ["get", "id"], id], theme.text, theme.place] : theme.place);
@@ -190,8 +192,8 @@ export const mapStyle: StyleSpecification = {
     { id: "sea", type: "background", paint: { "background-color": theme.sea } },
     { id: "land", type: "fill", source: "land", "source-layer": "land", paint: { "fill-color": theme.land } },
     ...group("place", {
-      id: "muni", type: "line", source: "land", "source-layer": "muni", minzoom: 7,
-      paint: { "line-color": theme.muni, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.4, 10, 0.8, 14, 1.4], "line-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 8, 1] },
+      id: "muni", type: "line", source: "land", "source-layer": "muni", minzoom: muniZoom,
+      paint: { "line-color": theme.muni, "line-width": ["interpolate", ["linear"], ["zoom"], muniZoom, 0.4, 10, 0.8, 14, 1.4], "line-opacity": ["interpolate", ["linear"], ["zoom"], muniZoom, 0, muniZoom + 1, 1] },
     }, { id: "pref", type: "line", source: "land", "source-layer": "pref", layout: round, paint: { "line-color": theme.pref, "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.8, 7, 1.8, 10, 3, 14, 5] } }),
     { id: "lake", type: "fill", source: "land", "source-layer": "lake", paint: { "fill-color": theme.sea } },
     ...group("place",

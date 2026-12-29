@@ -76,6 +76,24 @@ try {
   await sleep(2000);
   expect((await card()).startsWith("山梨県") && (await run("return map.queryRenderedFeatures({layers:['area']}).length")) > 0, "山梨県の名前を押しても、範囲が目立たない");
 
+  // 何もない地面を押す: 名前の有無に関わらず、その拡大率で出ている境の単位(灰色の線があれば市区町村・区、なければ都道府県)が選ばれる
+  const tapGround = async (lng: number, lat: number, zoom: number) => {
+    await run(`document.querySelector('.card-close')?.click(); map.jumpTo({center:[${lng},${lat}],zoom:${zoom}}); await new Promise(r=>map.once('idle',r))`);
+    const pt = JSON.parse(await run(`const p=map.project([${lng},${lat}]); if(hitAt(p)) throw new Error('地面ではない'); return JSON.stringify(p)`));
+    await send("Input.synthesizeTapGesture", { ...pt, gestureSourceType: "touch" });
+    await sleep(600);
+  };
+  await tapGround(138.3, 35.25, 6.5);
+  expect((await card()).startsWith("静岡県"), `灰色の線がない拡大率で地面を押したのに静岡県にならない(${await card()})`);
+  await tapGround(138.75, 35.8, 8.2);
+  expect((await card()).startsWith("山梨市"), `市の名前が出る前でも灰色の線がある拡大率なら市が選ばれるはず(${await card()})`);
+  await run("document.querySelector('.card-places button').click()");
+  expect((await card()).startsWith("山梨県"), "市のカードから都道府県を選べない");
+  await tapGround(138.3, 35.25, 9.5);
+  expect((await card()).startsWith("葵区"), `区の名前が出る前でも灰色の線がある拡大率なら区が選ばれるはず(${await card()})`);
+  await run("document.querySelectorAll('.card-places button')[1].click()");
+  expect((await card()).startsWith("静岡市"), "区のカードから政令市を選べない");
+
   // 駅カードの住所
   for (const [index, name] of ["神奈川県", "川崎市", "川崎区"].entries()) {
     await station("川崎");

@@ -10,7 +10,7 @@ import { setupLayerPanel } from "./layer-panel";
 import { setupLayers, type Group } from "./layers";
 import { loadRoadTile, loadRoads, roadData, setupRoadStatus } from "./roads";
 import { setupSearch } from "./search";
-import { dataUrl, mapStyle, placeColor, placeHitLayers, railHitLayers, roadHitLayers, roadNameLayers, selectedHitLayers, selection, stationHitLayers, stationNameLayers, tileUrl } from "./style";
+import { dataUrl, mapStyle, muniZoom, placeColor, placeHitLayers, railHitLayers, roadHitLayers, roadNameLayers, selectedHitLayers, selection, stationHitLayers, stationNameLayers, tileUrl } from "./style";
 import { addShields } from "./shields";
 import { mapFonts } from "./theme";
 import type { Area, Line, Road, Station } from "./types";
@@ -242,11 +242,12 @@ function hitAt({ x, y }: { x: number; y: number }): Hit {
     ?? stationIn(12, stationHitLayers)
     ?? linesIn(8, ways);
 }
-/** 何もない地面を押したとき、そこがどの県・市・区かを示す。細かさは、そのとき見えている名前に合わせる */
+/** 何もない地面を押したとき、その拡大率で描かれている境の単位(灰色の線が出ていれば市区町村・区、出ていなければ都道府県)を目立たせる */
 async function openGround(at: [number, number]) {
   const pick = ++picks;
-  const zoom = map.getZoom();
-  const area = (zoom >= 11 && (await areaAt(areas, "ward", at))) || (await areaAt(areas, zoom >= 9 ? "city" : "pref", at));
+  const area = map.getZoom() > muniZoom
+    ? (await areaAt(areas, "ward", at)) ?? (await areaAt(areas, "city", at))
+    : await areaAt(areas, "pref", at);
   if (pick !== picks) return;
   if (area && area.id !== selectedArea) openArea(area, { move: false });
   else close(); // 海か、選んである所をもう一度押した
